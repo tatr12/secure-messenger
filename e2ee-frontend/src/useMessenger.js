@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   arrayBufferToBase64,
-  base64ToArrayBuffer,
   createKeyEnvelopeV2,
   decryptMessagePacket,
   fetchKeyEnvelope,
@@ -10,11 +9,7 @@ import {
   unlockKeyEnvelope,
   updateKeyEnvelope,
 } from './crypto';
-import {
-  getContactKeyTrust,
-  observeContactKey,
-  verifyContactKey,
-} from './contactKeyTrust';
+import { observeContactKey, verifyContactKey } from './contactKeyTrust';
 import { createSessionLifecycle } from './sessionLifecycle';
 import {
   getSessionRefreshDelay,
@@ -104,6 +99,7 @@ export function useMessenger() {
   const [wsStatus, setWsStatus] = useState('offline');
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [viewingPartnerProfile, setViewingPartnerProfile] = useState(null);
+  const [contactKeyWarnings, setContactKeyWarnings] = useState({});
   const [searchQuery, setSearchQueryState] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [sessions, setSessions] = useState([]);
@@ -130,6 +126,7 @@ export function useMessenger() {
   const attachmentUploadOperationRef = useRef(null);
   const attachmentDownloadIdsRef = useRef(new Set());
   const pendingAttachmentDeletesRef = useRef(new Map());
+  const contactKeyWarningNotifiedRef = useRef(new Set());
 
   if (sessionLifecycleRef.current === null) {
     sessionLifecycleRef.current = createSessionLifecycle();
@@ -192,6 +189,7 @@ export function useMessenger() {
     attachmentUploadOperationRef.current = null;
     attachmentDownloadIdsRef.current.clear();
     pendingAttachmentDeletesRef.current.clear();
+    contactKeyWarningNotifiedRef.current.clear();
     historyBeforeIdRef.current = null;
     historyLoadingRef.current = false;
     chatPreferencesRef.current = {};
@@ -201,6 +199,7 @@ export function useMessenger() {
     setAttachmentDownloads({});
     setChatPreferences({});
     setChatPreferenceSaving({});
+    setContactKeyWarnings({});
     setWsStatus('offline');
     return generation;
   };
@@ -296,6 +295,7 @@ export function useMessenger() {
     const receivedMessageIds = receivedMessageIdsRef.current;
     const attachmentDownloadIds = attachmentDownloadIdsRef.current;
     const pendingAttachmentDeletes = pendingAttachmentDeletesRef.current;
+    const contactKeyWarningNotifications = contactKeyWarningNotifiedRef.current;
 
     return () => {
       sessionLifecycleRef.current.end();
@@ -308,6 +308,7 @@ export function useMessenger() {
       attachmentUploadOperationRef.current = null;
       attachmentDownloadIds.clear();
       pendingAttachmentDeletes.clear();
+      contactKeyWarningNotifications.clear();
       myKeysRef.current = { publicKey: null, privateKey: null };
       sessionTokenRef.current = null;
       sessionRefreshPromiseRef.current = null;
@@ -418,14 +419,16 @@ export function useMessenger() {
           const keyFingerprint = await getPublicKeyFingerprint(data.public_key);
           if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return false;
 
+          const keyTrust = observeContactKey(
+            username,
+            data.username,
+            keyFingerprint,
+          );
+          updateContactKeyWarning(data.username, keyTrust);
           setViewingPartnerProfile({
             ...data,
             keyFingerprint,
-            keyTrust: observeContactKey(
-              username,
-              data.username,
-              keyFingerprint,
-            ),
+            keyTrust,
           });
           return true;
         }
@@ -438,6 +441,56 @@ export function useMessenger() {
       }
       return false;
     }
+  }
+
+  function updateContactKeyWarning(partnerUsername, keyTrust) {
+    if (!partnerUsername) return;
+
+    setContactKeyWarnings((current) => {
+      if (keyTrust?.status === 'changed') {
+        return {
+          ...current,
+          [partnerUsername]: {
+            fingerprint: keyTrust.fingerprint,
+            previousFingerprint: keyTrust.previousFingerprint,
+          },
+        };
+      }
+
+      if (!current[partnerUsername]) return current;
+      const next = { ...current };
+      delete next[partnerUsername];
+      return next;
+    });
+  }
+
+  async function resolveContactKey(
+    partnerUsername,
+    currentUsername,
+    sessionGeneration,
+    profileCache = null,
+  ) {
+    let profile = profileCache?.get(partnerUsername);
+    if (!profile) {
+      const response = await fetch(`/user/${partnerUsername}`);
+      if (!response.ok) {
+        throw new Error(`Не удалось получить ключ контакта: HTTP ${response.status}`);
+      }
+      profile = await response.json();
+      profileCache?.set(partnerUsername, profile);
+    }
+    if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return null;
+
+    const keyFingerprint = await getPublicKeyFingerprint(profile.public_key);
+    if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return null;
+
+    const keyTrust = observeContactKey(
+      currentUsername,
+      profile.username || partnerUsername,
+      keyFingerprint,
+    );
+    updateContactKeyWarning(profile.username || partnerUsername, keyTrust);
+    return { profile, keyFingerprint, keyTrust };
   }
 
   function verifyPartnerKey() {
@@ -455,6 +508,10 @@ export function useMessenger() {
           ? { ...current, keyTrust }
           : current
       ));
+      updateContactKeyWarning(profile.username, keyTrust);
+      contactKeyWarningNotifiedRef.current.delete(
+        `${profile.username}:${profile.keyFingerprint}`,
+      );
       showNotification('Отпечаток ключа отмечен как сверенный.', 'success');
       return true;
     } catch (error) {
@@ -826,15 +883,31 @@ export function useMessenger() {
     sessionGeneration,
   ) {
     const decryptedEvents = [];
+    const partnerProfiles = new Map();
 
     for (const encryptedMessage of encryptedMessages) {
       if (!sessionLifecycleRef.current.isActive(sessionGeneration)) break;
 
       try {
+        let verifiedContact = null;
+        if (encryptedMessage.from !== currentUsername) {
+          verifiedContact = await resolveContactKey(
+            encryptedMessage.from,
+            currentUsername,
+            sessionGeneration,
+            partnerProfiles,
+          );
+          if (!sessionLifecycleRef.current.isActive(sessionGeneration)) break;
+          if (!verifiedContact || verifiedContact.keyTrust.status === 'changed') {
+            continue;
+          }
+        }
+
         const decryptedText = await decryptMessagePacket(
           encryptedMessage,
           myPrivateKey,
           currentUsername,
+          verifiedContact?.profile,
         );
         const createdAt = encryptedMessage.created_at ?? null;
         decryptedEvents.push(parseMessageEvent(decryptedText, {
@@ -1432,53 +1505,41 @@ export function useMessenger() {
         const privateKey = myKeysRef.current.privateKey;
         if (!privateKey) return;
 
-        let senderName = userCacheRef.current[data.from];
-        if (!senderName) {
-          const profileResponse = await fetch(`/user/${data.from}`);
-          if (!isCurrentSocket()) return;
-
-          if (profileResponse.ok) {
-            const senderProfile = await profileResponse.json();
-            if (!isCurrentSocket()) return;
-            senderName = senderProfile.display_name;
-            setUserCache(prev => ({ ...prev, [data.from]: senderName }));
-          } else {
-            senderName = data.from;
+        const verifiedContact = await resolveContactKey(
+          data.from,
+          user,
+          sessionGeneration,
+        );
+        if (!isCurrentSocket()) return;
+        const senderName = verifiedContact?.profile.display_name || data.from;
+        if (!userCacheRef.current[data.from]) {
+          setUserCache(prev => ({ ...prev, [data.from]: senderName }));
+        }
+        setChatPartners(prev => prev.includes(data.from) ? prev : [...prev, data.from]);
+        setHistoryPartners((current) => (
+          current.includes(data.from) ? current : [...current, data.from]
+        ));
+        if (!verifiedContact || verifiedContact.keyTrust.status === 'changed') {
+          const warningId = `${data.from}:${verifiedContact?.keyFingerprint || ''}`;
+          if (!contactKeyWarningNotifiedRef.current.has(warningId)) {
+            contactKeyWarningNotifiedRef.current.add(warningId);
+            showNotification(
+              'Ключ контакта изменился. Входящие сообщения не расшифровываются до проверки.',
+              'error',
+              'Требуется проверка E2EE-ключа',
+            );
           }
+          return;
         }
 
-        const keyResponse = await fetch(`/user/${data.from}`);
-        if (!isCurrentSocket()) return;
-
-        const senderData = await keyResponse.json();
-        if (!isCurrentSocket()) return;
-
-        const senderPublicKey = await window.crypto.subtle.importKey(
-          "jwk", senderData.public_key,
-          { name: "ECDH", namedCurve: "P-256" },
-          true, []
-        );
-        const sharedBits = await window.crypto.subtle.deriveBits(
-          { name: "ECDH", public: senderPublicKey },
+        const plaintext = await decryptMessagePacket(
+          data,
           privateKey,
-          256
+          user,
+          verifiedContact.profile,
         );
-        const aesKey = await window.crypto.subtle.importKey(
-          "raw",
-          sharedBits,
-          { name: "AES-GCM", length: 256 },
-          false,
-          ["decrypt"]
-        );
-        const decryptedRaw = await window.crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: base64ToArrayBuffer(data.iv) },
-          aesKey,
-          base64ToArrayBuffer(data.ciphertext)
-        );
-
         if (!isCurrentSocket()) return;
 
-        const plaintext = new TextDecoder().decode(decryptedRaw);
         const createdAt = data.created_at ?? new Date().toISOString();
         const deliveredAt = data.delivered_at ?? new Date().toISOString();
         const incomingEvent = parseMessageEvent(plaintext, {
@@ -1496,10 +1557,6 @@ export function useMessenger() {
         if (Number.isInteger(data.id)) {
           receivedMessageIdsRef.current.add(data.id);
         }
-        setChatPartners(prev => prev.includes(data.from) ? prev : [...prev, data.from]);
-        setHistoryPartners((current) => (
-          current.includes(data.from) ? current : [...current, data.from]
-        ));
         const isActiveConversation = activeChatUserRef.current === data.from;
         const messages = updateMessageEvents(
           (events) => [...events, incomingEvent],
@@ -1554,29 +1611,16 @@ export function useMessenger() {
     if (!lifecycle.isActive(sessionGeneration) || !privateKey) return false;
 
     try {
-      const res = await fetch(`/user/${currentTarget}`);
-      if (!lifecycle.isActive(sessionGeneration)) return false;
-
-      if (!res.ok) {
-        throw new Error(`Не удалось получить пользователя: HTTP ${res.status}`);
-      }
-
-      const targetData = await res.json();
-      if (!lifecycle.isActive(sessionGeneration)) return false;
-
-      if (!targetData.public_key) {
-        throw new Error("У получателя отсутствует public_key");
-      }
-
-      const keyFingerprint = await getPublicKeyFingerprint(targetData.public_key);
-      const keyTrust = getContactKeyTrust(
-        username,
+      const verifiedContact = await resolveContactKey(
         currentTarget,
-        keyFingerprint,
+        username,
+        sessionGeneration,
       );
-      if (keyTrust.status === 'changed') {
+      if (!lifecycle.isActive(sessionGeneration) || !verifiedContact) return false;
+      if (verifiedContact.keyTrust.status === 'changed') {
         throw new Error('Ключ получателя изменился и требует повторной проверки');
       }
+      const targetData = verifiedContact.profile;
 
       const targetPublicKey = await window.crypto.subtle.importKey(
         "jwk", targetData.public_key,
@@ -1691,9 +1735,24 @@ export function useMessenger() {
     return envelope.event_id;
   }
 
+  function isContactKeyVerificationRequired(partnerUsername) {
+    return Boolean(contactKeyWarnings[partnerUsername]);
+  }
+
+  function notifyContactKeyVerificationRequired() {
+    showNotification(
+      'Ключ контакта изменился. Сверьте его в профиле перед отправкой.',
+      'error',
+    );
+  }
+
   function sendMessage(currentTarget, textOverride = null, options = {}) {
     const currentMessage = textOverride ?? message;
     if (!currentTarget || !currentMessage.trim()) return false;
+    if (isContactKeyVerificationRequired(currentTarget)) {
+      notifyContactKeyVerificationRequired();
+      return false;
+    }
 
     const lifecycle = sessionLifecycleRef.current;
     const sessionGeneration = lifecycle.currentGeneration();
@@ -1730,6 +1789,26 @@ export function useMessenger() {
       !myKeysRef.current.privateKey ||
       !lifecycle.isActive(sessionGeneration)
     ) return false;
+
+    let verifiedContact;
+    try {
+      verifiedContact = await resolveContactKey(
+        currentTarget,
+        username,
+        sessionGeneration,
+      );
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Attachment] Не удалось проверить ключ получателя', error);
+        showNotification('Не удалось проверить ключ получателя.', 'error');
+      }
+      return false;
+    }
+    if (!lifecycle.isActive(sessionGeneration) || !verifiedContact) return false;
+    if (verifiedContact.keyTrust.status === 'changed') {
+      notifyContactKeyVerificationRequired();
+      return false;
+    }
 
     const operationId = window.crypto.randomUUID();
     const attachmentId = window.crypto.randomUUID();
@@ -1893,7 +1972,16 @@ export function useMessenger() {
         item.status === 'error'
       ),
     );
-    if (!failedEvent || failedEvent.from !== username) return;
+    if (
+      !failedEvent ||
+      failedEvent.from !== username ||
+      isContactKeyVerificationRequired(failedEvent.to)
+    ) {
+      if (failedEvent?.to && isContactKeyVerificationRequired(failedEvent.to)) {
+        notifyContactKeyVerificationRequired();
+      }
+      return;
+    }
 
     outboundQueueRef.current.delete(failedEvent.clientId);
     updateMessageEvents((events) => events.map((item) => (
@@ -1923,7 +2011,8 @@ export function useMessenger() {
       target.from !== username ||
       target.deleted ||
       !cleanText ||
-      cleanText === target.text
+      cleanText === target.text ||
+      isContactKeyVerificationRequired(currentTarget)
     ) return false;
 
     enqueueMessageEvent(
@@ -1943,7 +2032,8 @@ export function useMessenger() {
       !currentTarget ||
       !target ||
       target.from !== username ||
-      target.deleted
+      target.deleted ||
+      isContactKeyVerificationRequired(currentTarget)
     ) return false;
 
     const eventId = enqueueMessageEvent(
@@ -1964,7 +2054,12 @@ export function useMessenger() {
 
   function toggleMessageReaction(currentTarget, messageId, emoji) {
     const target = allMessages.find((item) => item.id === messageId);
-    if (!currentTarget || !target || target.deleted) return false;
+    if (
+      !currentTarget ||
+      !target ||
+      target.deleted ||
+      isContactKeyVerificationRequired(currentTarget)
+    ) return false;
     const existingReaction = target.reactions.find(
       (reaction) => reaction.emoji === emoji,
     );
@@ -1996,6 +2091,7 @@ export function useMessenger() {
     attachmentUploadOperationRef.current = null;
     attachmentDownloadIdsRef.current.clear();
     pendingAttachmentDeletesRef.current.clear();
+    contactKeyWarningNotifiedRef.current.clear();
     historyBeforeIdRef.current = null;
     historyLoadingRef.current = false;
     chatPreferencesRef.current = {};
@@ -2043,6 +2139,7 @@ export function useMessenger() {
     setWsStatus('offline');
     setIsProfileOpen(false);
     setViewingPartnerProfile(null);
+    setContactKeyWarnings({});
     setSearchQuery('');
     setSearchResults([]);
     setSessions([]);
@@ -2114,6 +2211,7 @@ export function useMessenger() {
     sessions, sessionsLoading, loadSessions, revokeDeviceSession,
     revokeOtherDeviceSessions,
     viewingPartnerProfile, setViewingPartnerProfile,
+    contactKeyWarnings,
     toasts, showNotification, dismissToast, // Выводим управление пушами наружу
     handleAuth, sendMessage, sendAttachment, downloadAttachment,
     retryMessage, editMessage, deleteMessage,

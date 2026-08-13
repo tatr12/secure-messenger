@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { AlertTriangle, Search, ShieldCheck, X } from 'lucide-react';
 import {
   getConversationMessages,
   searchConversationMessages,
@@ -34,6 +34,7 @@ export default function Conversation({
   onDeleteMessage,
   onToggleReaction,
   onDownloadAttachment,
+  contactKeyWarning = null,
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [messageSearch, setMessageSearch] = useState('');
@@ -46,6 +47,7 @@ export default function Conversation({
     () => searchConversationMessages(conversationMessages, messageSearch),
     [conversationMessages, messageSearch],
   );
+  const keyVerificationRequired = Boolean(contactKeyWarning);
 
   const toggleSearch = () => {
     if (searchOpen) setMessageSearch('');
@@ -53,6 +55,7 @@ export default function Conversation({
   };
 
   const submitComposer = async (text, { file } = {}) => {
+    if (keyVerificationRequired) return false;
     if (composerContext?.mode === 'edit') {
       const saved = onEditMessage?.(composerContext.message.id, text);
       if (saved !== false) setComposerContext(null);
@@ -113,6 +116,23 @@ export default function Conversation({
             </button>
           </label>
         )}
+
+        {keyVerificationRequired && (
+          <section className="conversation__key-warning" role="alert">
+            <AlertTriangle size={19} />
+            <div>
+              <strong>Ключ контакта изменился</strong>
+              <span>
+                Входящие сообщения не расшифровываются, а новые сообщения
+                приостановлены до сверки нового отпечатка.
+              </span>
+            </div>
+            <button type="button" onClick={onOpenProfile}>
+              <ShieldCheck size={16} />
+              Сверить ключ
+            </button>
+          </section>
+        )}
       </div>
 
       <MessageList
@@ -143,6 +163,7 @@ export default function Conversation({
         }}
         onDownloadAttachment={onDownloadAttachment}
         attachmentDownloads={attachmentDownloads}
+        interactionDisabled={keyVerificationRequired}
       />
 
       <Composer
@@ -153,6 +174,7 @@ export default function Conversation({
         context={composerContext}
         onCancelContext={() => setComposerContext(null)}
         uploading={attachmentUploading}
+        disabled={keyVerificationRequired}
       />
     </section>
   );

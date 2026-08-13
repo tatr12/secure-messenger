@@ -68,6 +68,7 @@ export default function MessageCard({
   onDelete,
   onToggleReaction,
   onDownloadAttachment,
+  interactionDisabled = false,
 }) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
@@ -78,7 +79,11 @@ export default function MessageCard({
     delivered: <CheckCheck size={14} />,
     read: <CheckCheck size={14} />,
   }[status];
-  const actionsAvailable = !deleted && !['sending', 'error'].includes(status);
+  const actionsAvailable = (
+    !interactionDisabled &&
+    !deleted &&
+    !['sending', 'error'].includes(status)
+  );
 
   const runAction = (action) => {
     setActionsOpen(false);
@@ -149,6 +154,7 @@ export default function MessageCard({
               className={reaction.reactedByMe ? 'is-mine' : ''}
               type="button"
               aria-label={`${reaction.emoji}, реакций: ${reaction.count}`}
+              disabled={interactionDisabled}
               onClick={() => onToggleReaction?.(message, reaction.emoji)}
             >
               <span>{reaction.emoji}</span>

@@ -259,15 +259,25 @@ export async function updateKeyEnvelope(accessToken, password, keyEnvelope) {
   return response.json();
 }
 
-export async function decryptMessagePacket(msg, myPrivateKey, currentUsername) {
+export async function decryptMessagePacket(
+  msg,
+  myPrivateKey,
+  currentUsername,
+  partnerData = null,
+) {
   try {
     const webCrypto = getWebCrypto();
     const partner = msg.from === currentUsername ? msg.to : msg.from;
-    const res = await fetch(`/user/${partner}`);
-    const partnerData = await res.json();
+    let resolvedPartnerData = partnerData;
+
+    if (!resolvedPartnerData) {
+      const res = await fetch(`/user/${partner}`);
+      if (!res.ok) throw new Error('Не удалось получить публичный ключ контакта');
+      resolvedPartnerData = await res.json();
+    }
     const partnerPublicKey = await webCrypto.subtle.importKey(
       'jwk',
-      partnerData.public_key,
+      resolvedPartnerData.public_key,
       { name: 'ECDH', namedCurve: 'P-256' },
       false,
       []

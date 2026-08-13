@@ -20,6 +20,7 @@ export default function MessageList({
   onToggleReaction,
   onDownloadAttachment,
   attachmentDownloads = {},
+  interactionDisabled = false,
 }) {
   const listRef = useRef(null);
   const scrollMetricsRef = useRef(null);
@@ -92,6 +93,7 @@ export default function MessageList({
                 onDelete={onDeleteMessage}
                 onToggleReaction={onToggleReaction}
                 onDownloadAttachment={onDownloadAttachment}
+                interactionDisabled={interactionDisabled}
               />
             ))}
           </div>

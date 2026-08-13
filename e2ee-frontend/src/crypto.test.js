@@ -5,6 +5,7 @@ import {
   arrayBufferToBase64,
   createKeyEnvelopeV2,
   decryptKeyEnvelope,
+  decryptMessagePacket,
   fetchKeyEnvelope,
   formatPublicKeyFingerprint,
   getPublicKeyFingerprint,
@@ -139,6 +140,58 @@ test('fingerprinting rejects keys outside the VØIDEN ECDH P-256 contract', asyn
     () => formatPublicKeyFingerprint('not-a-fingerprint'),
     /Недопустимый отпечаток публичного ключа/,
   );
+});
+
+test('decrypting can use an already verified contact key without a second profile request', async () => {
+  const senderKeys = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' },
+    true,
+    ['deriveBits', 'deriveKey'],
+  );
+  const receiverKeys = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' },
+    true,
+    ['deriveBits', 'deriveKey'],
+  );
+  const senderPublicKey = await globalThis.crypto.subtle.exportKey(
+    'jwk',
+    senderKeys.publicKey,
+  );
+  const senderMessageKey = await globalThis.crypto.subtle.deriveKey(
+    { name: 'ECDH', public: receiverKeys.publicKey },
+    senderKeys.privateKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt'],
+  );
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await globalThis.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    senderMessageKey,
+    new TextEncoder().encode('verified contact message'),
+  );
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error('A verified key must not trigger another profile request');
+  };
+  try {
+    const plaintext = await decryptMessagePacket(
+      {
+        from: 'alice',
+        to: 'bob',
+        iv: arrayBufferToBase64(iv.buffer),
+        ciphertext: arrayBufferToBase64(ciphertext),
+      },
+      receiverKeys.privateKey,
+      'bob',
+      { username: 'alice', public_key: senderPublicKey },
+    );
+
+    assert.equal(plaintext, 'verified contact message');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('v2 uses a random salt and rejects a wrong password', async () => {

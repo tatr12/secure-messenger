@@ -18,6 +18,7 @@ export default function Composer({
   context,
   onCancelContext,
   uploading = false,
+  disabled = false,
 }) {
   const [text, setText] = useState(
     context?.mode === 'edit' ? context.message.text : '',
@@ -26,7 +27,7 @@ export default function Composer({
   const [fileError, setFileError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef(null);
-  const busy = uploading || submitting;
+  const busy = uploading || submitting || disabled;
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -145,7 +146,9 @@ export default function Composer({
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={busy
-            ? 'Шифруем и отправляем…'
+            ? disabled
+              ? 'Сверьте новый ключ контакта, чтобы продолжить'
+              : 'Шифруем и отправляем…'
             : context?.mode === 'edit'
               ? 'Новый текст...'
               : 'Сообщение...'}

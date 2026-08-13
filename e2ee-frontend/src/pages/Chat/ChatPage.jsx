@@ -280,6 +280,9 @@ export default function ChatPage({ messenger }) {
               archived: !preference.archived,
             });
           }}
+          contactKeyWarning={
+            messenger.contactKeyWarnings[messenger.activeChatUser] || null
+          }
         />
       ) : (
         <div className="empty-chat">
