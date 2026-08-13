@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   Paperclip,
@@ -10,6 +10,7 @@ import {
   formatAttachmentSize,
   MAX_ATTACHMENT_BYTES,
 } from '../../../../attachmentCrypto';
+import { isPreviewableImage } from '../../../../attachmentPresentation';
 
 import './Composer.css';
 
@@ -24,10 +25,33 @@ export default function Composer({
     context?.mode === 'edit' ? context.message.text : '',
   );
   const [selectedFile, setSelectedFile] = useState(null);
+  const [selectedFilePreviewUrl, setSelectedFilePreviewUrl] = useState('');
   const [fileError, setFileError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef(null);
+  const selectedFilePreviewUrlRef = useRef('');
   const busy = uploading || submitting || disabled;
+
+  const revokeSelectedFilePreview = () => {
+    if (selectedFilePreviewUrlRef.current) {
+      URL.revokeObjectURL(selectedFilePreviewUrlRef.current);
+      selectedFilePreviewUrlRef.current = '';
+    }
+    setSelectedFilePreviewUrl('');
+  };
+
+  const clearSelectedFile = () => {
+    revokeSelectedFilePreview();
+    setSelectedFile(null);
+    setFileError('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  useEffect(() => () => {
+    if (selectedFilePreviewUrlRef.current) {
+      URL.revokeObjectURL(selectedFilePreviewUrlRef.current);
+    }
+  }, []);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -41,8 +65,7 @@ export default function Composer({
       const accepted = await onSend?.(value, { file: selectedFile });
       if (accepted !== false) {
         setText('');
-        setSelectedFile(null);
-        if (fileInputRef.current) fileInputRef.current.value = '';
+        clearSelectedFile();
       }
     } finally {
       setSubmitting(false);
@@ -53,16 +76,24 @@ export default function Composer({
     setFileError('');
     if (!file) return;
     if (file.size < 1) {
+      revokeSelectedFilePreview();
       setSelectedFile(null);
       setFileError('Нельзя отправить пустой файл');
       return;
     }
     if (file.size > MAX_ATTACHMENT_BYTES) {
+      revokeSelectedFilePreview();
       setSelectedFile(null);
       setFileError('Максимальный размер файла — 5 МБ');
       return;
     }
+    revokeSelectedFilePreview();
     setSelectedFile(file);
+    if (isPreviewableImage(file)) {
+      const objectUrl = URL.createObjectURL(file);
+      selectedFilePreviewUrlRef.current = objectUrl;
+      setSelectedFilePreviewUrl(objectUrl);
+    }
   };
 
   return (
@@ -100,6 +131,13 @@ export default function Composer({
 
       {(selectedFile || fileError) && (
         <div className={`composer__attachment ${fileError ? 'has-error' : ''}`}>
+          {selectedFilePreviewUrl && (
+            <img
+              className="composer__attachment-preview"
+              src={selectedFilePreviewUrl}
+              alt="Предпросмотр выбранного изображения"
+            />
+          )}
           <div>
             <strong>{fileError || selectedFile.name}</strong>
             {selectedFile && (
@@ -109,11 +147,7 @@ export default function Composer({
           <button
             type="button"
             aria-label="Убрать вложение"
-            onClick={() => {
-              setSelectedFile(null);
-              setFileError('');
-              if (fileInputRef.current) fileInputRef.current.value = '';
-            }}
+            onClick={clearSelectedFile}
           >
             <X size={17} />
           </button>

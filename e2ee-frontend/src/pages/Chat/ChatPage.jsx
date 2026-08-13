@@ -263,8 +263,9 @@ export default function ChatPage({ messenger }) {
                 )
               )}
               attachmentUploading={messenger.attachmentUploading}
-              attachmentDownloads={messenger.attachmentDownloads}
+              attachmentProcessing={messenger.attachmentProcessing}
               onDownloadAttachment={messenger.downloadAttachment}
+              onPreviewAttachment={messenger.previewAttachment}
               onRetryMessage={messenger.retryMessage}
               onEditMessage={(messageId, text) => (
                 messenger.editMessage(

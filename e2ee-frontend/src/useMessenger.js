@@ -44,6 +44,7 @@ import {
   encryptAttachmentFile,
   sanitizeAttachmentName,
 } from './attachmentCrypto';
+import { isPreviewableImage } from './attachmentPresentation';
 import { buildWebSocketProtocols, buildWebSocketUrl } from './websocketUrl';
 import { formatMessageTime } from './features/chat/messageDates';
 import { advanceMessageStatus } from './features/chat/messageStatus';
@@ -122,7 +123,7 @@ export function useMessenger() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [attachmentUploading, setAttachmentUploading] = useState(false);
-  const [attachmentDownloads, setAttachmentDownloads] = useState({});
+  const [attachmentProcessing, setAttachmentProcessing] = useState({});
   const [wsStatus, setWsStatus] = useState('offline');
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [viewingPartnerProfile, setViewingPartnerProfile] = useState(null);
@@ -155,7 +156,7 @@ export function useMessenger() {
   const chatPreferencesRef = useRef({});
   const activeChatUserRef = useRef('');
   const attachmentUploadOperationRef = useRef(null);
-  const attachmentDownloadIdsRef = useRef(new Set());
+  const attachmentOperationIdsRef = useRef(new Set());
   const pendingAttachmentDeletesRef = useRef(new Map());
   const contactKeyWarningNotifiedRef = useRef(new Set());
 
@@ -312,7 +313,7 @@ export function useMessenger() {
     messageEventsRef.current = [];
     messageEventQueueRef.current.reset();
     attachmentUploadOperationRef.current = null;
-    attachmentDownloadIdsRef.current.clear();
+    attachmentOperationIdsRef.current.clear();
     pendingAttachmentDeletesRef.current.clear();
     contactKeyWarningNotifiedRef.current.clear();
     historyBeforeIdRef.current = null;
@@ -321,7 +322,7 @@ export function useMessenger() {
     setHistoryLoading(false);
     setHasOlderMessages(false);
     setAttachmentUploading(false);
-    setAttachmentDownloads({});
+    setAttachmentProcessing({});
     setChatPreferences({});
     setChatPreferenceSaving({});
     setContacts([]);
@@ -421,7 +422,7 @@ export function useMessenger() {
     const outboundQueue = outboundQueueRef.current;
     const deliveryReceiptQueue = deliveryReceiptQueueRef.current;
     const receivedMessageIds = receivedMessageIdsRef.current;
-    const attachmentDownloadIds = attachmentDownloadIdsRef.current;
+    const attachmentOperationIds = attachmentOperationIdsRef.current;
     const pendingAttachmentDeletes = pendingAttachmentDeletesRef.current;
     const contactKeyWarningNotifications = contactKeyWarningNotifiedRef.current;
 
@@ -434,7 +435,7 @@ export function useMessenger() {
       messageEventsRef.current = [];
       messageEventQueueRef.current.reset();
       attachmentUploadOperationRef.current = null;
-      attachmentDownloadIds.clear();
+      attachmentOperationIds.clear();
       pendingAttachmentDeletes.clear();
       contactKeyWarningNotifications.clear();
       clearInMemoryKeys();
@@ -2364,7 +2365,7 @@ export function useMessenger() {
     }
   }
 
-  async function downloadAttachment(attachment) {
+  async function decryptAttachmentToBlob(attachment) {
     const lifecycle = sessionLifecycleRef.current;
     const sessionGeneration = lifecycle.currentGeneration();
     const accessToken = sessionTokenRef.current;
@@ -2372,11 +2373,11 @@ export function useMessenger() {
       !attachment?.id ||
       !accessToken ||
       !lifecycle.isActive(sessionGeneration) ||
-      attachmentDownloadIdsRef.current.has(attachment.id)
-    ) return false;
+      attachmentOperationIdsRef.current.has(attachment.id)
+    ) return null;
 
-    attachmentDownloadIdsRef.current.add(attachment.id);
-    setAttachmentDownloads((current) => ({
+    attachmentOperationIdsRef.current.add(attachment.id);
+    setAttachmentProcessing((current) => ({
       ...current,
       [attachment.id]: true,
     }));
@@ -2387,14 +2388,42 @@ export function useMessenger() {
         accessToken,
         attachment.id,
       );
-      if (!lifecycle.isActive(sessionGeneration)) return false;
+      if (!lifecycle.isActive(sessionGeneration)) return null;
 
       plaintext = await decryptAttachmentCiphertext(ciphertext, attachment);
-      if (!lifecycle.isActive(sessionGeneration)) return false;
+      if (!lifecycle.isActive(sessionGeneration)) return null;
 
       const blob = new Blob([plaintext], { type: attachment.type });
       new Uint8Array(plaintext).fill(0);
       plaintext = null;
+      return blob;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Attachment] Не удалось расшифровать вложение', error);
+        showNotification(
+          'Не удалось проверить и расшифровать вложение.',
+          'error',
+        );
+      }
+      return null;
+    } finally {
+      if (plaintext) new Uint8Array(plaintext).fill(0);
+      attachmentOperationIdsRef.current.delete(attachment.id);
+      if (lifecycle.isActive(sessionGeneration)) {
+        setAttachmentProcessing((current) => {
+          const next = { ...current };
+          delete next[attachment.id];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function downloadAttachment(attachment) {
+    const blob = await decryptAttachmentToBlob(attachment);
+    if (!blob) return false;
+
+    try {
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = objectUrl;
@@ -2407,25 +2436,15 @@ export function useMessenger() {
       showNotification('Вложение расшифровано и скачано.', 'success');
       return true;
     } catch (error) {
-      if (lifecycle.isActive(sessionGeneration)) {
-        console.error('[Attachment] Не удалось скачать вложение', error);
-        showNotification(
-          'Не удалось проверить и расшифровать вложение.',
-          'error',
-        );
-      }
+      console.error('[Attachment] Не удалось подготовить скачивание', error);
+      showNotification('Не удалось подготовить скачивание вложения.', 'error');
       return false;
-    } finally {
-      if (plaintext) new Uint8Array(plaintext).fill(0);
-      attachmentDownloadIdsRef.current.delete(attachment.id);
-      if (lifecycle.isActive(sessionGeneration)) {
-        setAttachmentDownloads((current) => {
-          const next = { ...current };
-          delete next[attachment.id];
-          return next;
-        });
-      }
     }
+  }
+
+  async function previewAttachment(attachment) {
+    if (!isPreviewableImage(attachment)) return null;
+    return decryptAttachmentToBlob(attachment);
   }
 
   async function removeEncryptedAttachment(
@@ -2573,7 +2592,7 @@ export function useMessenger() {
     messageEventsRef.current = [];
     messageEventQueueRef.current.reset();
     attachmentUploadOperationRef.current = null;
-    attachmentDownloadIdsRef.current.clear();
+    attachmentOperationIdsRef.current.clear();
     pendingAttachmentDeletesRef.current.clear();
     contactKeyWarningNotifiedRef.current.clear();
     historyBeforeIdRef.current = null;
@@ -2615,7 +2634,7 @@ export function useMessenger() {
     setHistoryLoading(false);
     setHasOlderMessages(false);
     setAttachmentUploading(false);
-    setAttachmentDownloads({});
+    setAttachmentProcessing({});
     setChatPartners([]);
     setUserCache({});
     setActiveChatUser('');
@@ -2690,7 +2709,7 @@ export function useMessenger() {
     historyLoading,
     hasOlderMessages,
     attachmentUploading,
-    attachmentDownloads,
+    attachmentProcessing,
     loadOlderMessages,
     wsStatus,
     isProfileOpen, setIsProfileOpen,
@@ -2705,6 +2724,7 @@ export function useMessenger() {
     contactKeyWarnings,
     toasts, showNotification, dismissToast, // Выводим управление пушами наружу
     handleAuth, sendMessage, sendAttachment, downloadAttachment,
+    previewAttachment,
     retryMessage, editMessage, deleteMessage,
     toggleMessageReaction, sendReadReceipt, logout, switchAccount,
     changeProfileData, saveChatPreference, tryStartChat,

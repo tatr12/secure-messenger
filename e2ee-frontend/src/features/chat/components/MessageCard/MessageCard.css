@@ -125,7 +125,12 @@
   font-size: 11px;
 }
 
-.message-card__attachment > button {
+.message-card__attachment-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.message-card__attachment-actions button {
   width: 34px;
   height: 34px;
   display: grid;
@@ -137,15 +142,15 @@
   cursor: pointer;
 }
 
-.message-card.is-mine .message-card__attachment > button {
+.message-card.is-mine .message-card__attachment-actions button {
   background: rgba(255, 255, 255, 0.12);
 }
 
-.message-card__attachment > button:hover {
+.message-card__attachment-actions button:hover {
   background: rgba(127, 127, 127, 0.18);
 }
 
-.message-card__attachment > button:disabled {
+.message-card__attachment-actions button:disabled {
   cursor: wait;
   opacity: 0.55;
 }
@@ -377,6 +382,86 @@
 
 .message-card__attachment .is-spinning {
   animation: attachment-spin 800ms linear infinite;
+}
+
+.attachment-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8, 9, 12, 0.78);
+  backdrop-filter: blur(14px);
+}
+
+.attachment-preview__dialog {
+  width: min(900px, 100%);
+  max-height: calc(100vh - 48px);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 18px;
+  background: #191a1f;
+  color: #ffffff;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.36);
+}
+
+.attachment-preview__header {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.attachment-preview__header > div {
+  min-width: 0;
+}
+
+.attachment-preview__header strong,
+.attachment-preview__header span {
+  display: block;
+}
+
+.attachment-preview__header strong {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-preview__header span {
+  margin-top: 3px;
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 11px;
+}
+
+.attachment-preview__header button {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+  cursor: pointer;
+}
+
+.attachment-preview__header button:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.attachment-preview__image {
+  width: 100%;
+  max-height: calc(100vh - 118px);
+  object-fit: contain;
+  background: #101115;
 }
 
 .message-card__deleted {

@@ -19,7 +19,8 @@ export default function MessageList({
   onDeleteMessage,
   onToggleReaction,
   onDownloadAttachment,
-  attachmentDownloads = {},
+  onPreviewAttachment,
+  attachmentProcessing = {},
   interactionDisabled = false,
 }) {
   const listRef = useRef(null);
@@ -83,8 +84,8 @@ export default function MessageList({
                 replyTo={message.replyTo}
                 reactions={message.reactions}
                 attachment={message.attachment}
-                attachmentDownloading={Boolean(
-                  attachmentDownloads[message.attachment?.id]
+                attachmentProcessing={Boolean(
+                  attachmentProcessing[message.attachment?.id]
                 )}
                 highlightQuery={highlightQuery}
                 onRetry={() => onRetryMessage?.(message.id)}
@@ -93,6 +94,7 @@ export default function MessageList({
                 onDelete={onDeleteMessage}
                 onToggleReaction={onToggleReaction}
                 onDownloadAttachment={onDownloadAttachment}
+                onPreviewAttachment={onPreviewAttachment}
                 interactionDisabled={interactionDisabled}
               />
             ))}

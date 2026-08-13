@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   CheckCheck,
   Clock3,
   Download,
+  Eye,
   File,
   Image,
   LoaderCircle,
@@ -12,8 +14,10 @@ import {
   Reply,
   RotateCcw,
   Trash2,
+  X,
 } from 'lucide-react';
 import { formatAttachmentSize } from '../../../../attachmentCrypto';
+import { isPreviewableImage } from '../../../../attachmentPresentation';
 import { MESSAGE_REACTIONS } from '../../messageEvents';
 import { getMessageStatusLabel } from '../../messageStatus';
 
@@ -60,7 +64,7 @@ export default function MessageCard({
   replyTo = null,
   reactions = [],
   attachment = null,
-  attachmentDownloading = false,
+  attachmentProcessing = false,
   highlightQuery = '',
   onRetry,
   onReply,
@@ -68,10 +72,14 @@ export default function MessageCard({
   onDelete,
   onToggleReaction,
   onDownloadAttachment,
+  onPreviewAttachment,
   interactionDisabled = false,
 }) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [attachmentPreview, setAttachmentPreview] = useState(null);
+  const previewUrlRef = useRef('');
+  const isMountedRef = useRef(true);
   const statusLabel = getMessageStatusLabel(status);
   const statusIcon = {
     sending: <Clock3 size={13} />,
@@ -84,6 +92,39 @@ export default function MessageCard({
     !deleted &&
     !['sending', 'error'].includes(status)
   );
+
+  const releaseAttachmentPreview = () => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = '';
+    }
+    setAttachmentPreview(null);
+  };
+
+  useEffect(() => () => {
+    isMountedRef.current = false;
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+  }, []);
+
+  const openAttachmentPreview = async () => {
+    if (!isPreviewableImage(attachment)) return;
+
+    const blob = await onPreviewAttachment?.(attachment);
+    if (!blob || !isMountedRef.current) return;
+
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    previewUrlRef.current = objectUrl;
+    setAttachmentPreview({
+      name: attachment.name,
+      size: attachment.size,
+      url: objectUrl,
+    });
+  };
 
   const runAction = (action) => {
     setActionsOpen(false);
@@ -125,17 +166,32 @@ export default function MessageCard({
                   {formatAttachmentSize(attachment.size)} · E2EE
                 </small>
               </span>
-              <button
-                type="button"
-                aria-label={`Скачать ${attachment.name}`}
-                title="Расшифровать и скачать"
-                disabled={attachmentDownloading}
-                onClick={() => onDownloadAttachment?.(attachment)}
-              >
-                {attachmentDownloading
-                  ? <LoaderCircle className="is-spinning" size={18} />
-                  : <Download size={18} />}
-              </button>
+              <span className="message-card__attachment-actions">
+                {isPreviewableImage(attachment) && (
+                  <button
+                    type="button"
+                    aria-label={`Открыть ${attachment.name}`}
+                    title="Расшифровать и открыть"
+                    disabled={attachmentProcessing}
+                    onClick={openAttachmentPreview}
+                  >
+                    {attachmentProcessing
+                      ? <LoaderCircle className="is-spinning" size={18} />
+                      : <Eye size={18} />}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={`Скачать ${attachment.name}`}
+                  title="Расшифровать и скачать"
+                  disabled={attachmentProcessing}
+                  onClick={() => onDownloadAttachment?.(attachment)}
+                >
+                  {attachmentProcessing
+                    ? <LoaderCircle className="is-spinning" size={18} />
+                    : <Download size={18} />}
+                </button>
+              </span>
             </div>
           )}
           {text && (
@@ -283,6 +339,48 @@ export default function MessageCard({
           </div>
         )}
       </div>
+
+      {attachmentPreview && createPortal(
+        <div
+          className="attachment-preview"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              releaseAttachmentPreview();
+            }
+          }}
+        >
+          <section
+            className="attachment-preview__dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Просмотр ${attachmentPreview.name}`}
+          >
+            <header className="attachment-preview__header">
+              <div>
+                <strong>{attachmentPreview.name}</strong>
+                <span>
+                  {formatAttachmentSize(attachmentPreview.size)} · E2EE
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="Закрыть просмотр"
+                title="Закрыть"
+                onClick={releaseAttachmentPreview}
+              >
+                <X size={20} />
+              </button>
+            </header>
+            <img
+              className="attachment-preview__image"
+              src={attachmentPreview.url}
+              alt={`Расшифрованное изображение: ${attachmentPreview.name}`}
+            />
+          </section>
+        </div>,
+        document.body,
+      )}
     </article>
   );
 }

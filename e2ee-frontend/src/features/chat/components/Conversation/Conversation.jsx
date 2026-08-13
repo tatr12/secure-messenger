@@ -17,7 +17,7 @@ export default function Conversation({
   sendMessage,
   sendAttachment,
   attachmentUploading,
-  attachmentDownloads,
+  attachmentProcessing,
   username,
   onOpenProfile,
   onUnavailableAction,
@@ -34,6 +34,7 @@ export default function Conversation({
   onDeleteMessage,
   onToggleReaction,
   onDownloadAttachment,
+  onPreviewAttachment,
   contactKeyWarning = null,
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
@@ -162,7 +163,8 @@ export default function Conversation({
           onToggleReaction?.(message.id, emoji);
         }}
         onDownloadAttachment={onDownloadAttachment}
-        attachmentDownloads={attachmentDownloads}
+        onPreviewAttachment={onPreviewAttachment}
+        attachmentProcessing={attachmentProcessing}
         interactionDisabled={keyVerificationRequired}
       />
 

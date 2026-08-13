@@ -78,6 +78,14 @@
   background: var(--color-surface-soft);
 }
 
+.composer__attachment-preview {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
 .composer__attachment.has-error {
   border-color: rgba(190, 38, 38, 0.28);
   background: rgba(190, 38, 38, 0.06);
