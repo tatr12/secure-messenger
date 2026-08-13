@@ -136,6 +136,15 @@ class UserRepository:
         result = await self.db.execute(stmt)
         return result.scalars().first()
 
+    async def list_e2ee_keys(self, user: UserTable) -> list[UserE2EEKeyTable]:
+        stmt = (
+            select(UserE2EEKeyTable)
+            .where(UserE2EEKeyTable.user_id == user.id)
+            .order_by(UserE2EEKeyTable.created_at.asc())
+        )
+        result = await self.db.execute(stmt)
+        return result.scalars().all()
+
     async def search_users(self, query: str, exclude: str) -> list[UserTable]:
         q_filter = f"%{query.lower()}%"
         stmt = (

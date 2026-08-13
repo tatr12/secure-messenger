@@ -106,6 +106,30 @@ def _public_e2ee_key_payload(key) -> dict:
     }
 
 
+def _key_envelope_payload(
+    *,
+    key_id: str | None,
+    status: str | None,
+    public_key: dict,
+    encrypted_private_key: str,
+    private_key_iv: str,
+) -> dict:
+    key_envelope = deserialize_key_envelope(
+        encrypted_private_key,
+        private_key_iv,
+    )
+    payload = {
+        "key_id": key_id,
+        "status": status,
+        "public_key": public_key,
+        "key_envelope": key_envelope,
+    }
+    if key_envelope.version == 1:
+        payload["encrypted_private_key"] = key_envelope.ciphertext
+        payload["private_key_iv"] = key_envelope.iv
+    return payload
+
+
 @router.post("/register")
 async def register(data: RegisterSchema, db: AsyncSession = Depends(get_db)):
     repo = UserRepository(db)
@@ -373,18 +397,64 @@ async def get_key_envelope(
     current_user=Depends(get_current_user),
 ):
     response.headers["Cache-Control"] = "no-store"
-    key_envelope = deserialize_key_envelope(
-        current_user.encrypted_private_key,
-        current_user.private_key_iv,
+    return _key_envelope_payload(
+        key_id=getattr(current_user, "active_e2ee_key_id", None),
+        status="active",
+        public_key=current_user.public_key,
+        encrypted_private_key=current_user.encrypted_private_key,
+        private_key_iv=current_user.private_key_iv,
     )
-    payload = {
-        "public_key": current_user.public_key,
-        "key_envelope": key_envelope,
-    }
-    if key_envelope.version == 1:
-        payload["encrypted_private_key"] = key_envelope.ciphertext
-        payload["private_key_iv"] = key_envelope.iv
-    return payload
+
+
+@router.get(
+    "/me/e2ee-keys/{key_id}/key-envelope",
+    response_model=KeyEnvelopeResponseSchema,
+    response_model_exclude_none=True,
+)
+async def get_owned_key_envelope(
+    key_id: UUID,
+    response: Response,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return an encrypted historical envelope to its owner only."""
+    response.headers["Cache-Control"] = "no-store"
+    key = await UserRepository(db).get_e2ee_key_by_id(current_user, str(key_id))
+    if key is None:
+        raise HTTPException(status_code=404, detail="E2EE key not found")
+
+    return _key_envelope_payload(
+        key_id=key.id,
+        status=key.status,
+        public_key=key.public_key,
+        encrypted_private_key=key.encrypted_private_key,
+        private_key_iv=key.private_key_iv,
+    )
+
+
+@router.get(
+    "/me/e2ee-keys/key-envelopes",
+    response_model=list[KeyEnvelopeResponseSchema],
+    response_model_exclude_none=True,
+)
+async def list_owned_key_envelopes(
+    response: Response,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List encrypted active and historical envelopes for the current owner."""
+    response.headers["Cache-Control"] = "no-store"
+    keys = await UserRepository(db).list_e2ee_keys(current_user)
+    return [
+        _key_envelope_payload(
+            key_id=key.id,
+            status=key.status,
+            public_key=key.public_key,
+            encrypted_private_key=key.encrypted_private_key,
+            private_key_iv=key.private_key_iv,
+        )
+        for key in keys
+    ]
 
 
 @router.put("/me/key-envelope")

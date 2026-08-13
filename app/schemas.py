@@ -125,6 +125,8 @@ class PublicE2EEKeySchema(BaseModel):
 
 
 class KeyEnvelopeResponseSchema(BaseModel):
+    key_id: str | None = None
+    status: Literal["active", "retired", "revoked"] | None = None
     public_key: dict
     key_envelope: KeyEnvelopePayloadSchema
     encrypted_private_key: str | None = None

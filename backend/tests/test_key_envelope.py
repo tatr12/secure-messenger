@@ -176,11 +176,13 @@ def test_historical_e2ee_key_must_belong_to_the_requested_contact(monkeypatch):
 
 def test_key_envelope_is_bound_to_authenticated_user():
     alice = SimpleNamespace(
+        active_e2ee_key_id="b08a66f4-2b7a-49e9-a6b6-8a3a90bf9dc4",
         public_key={"kid": "alice"},
         encrypted_private_key="alice-ciphertext",
         private_key_iv="alice-iv",
     )
     bob = SimpleNamespace(
+        active_e2ee_key_id="7ccae564-2846-4f5b-b5c3-8fbe7a0f7b5d",
         public_key={"kid": "bob"},
         encrypted_private_key="bob-ciphertext",
         private_key_iv="bob-iv",
@@ -198,6 +200,9 @@ def test_key_envelope_is_bound_to_authenticated_user():
     assert alice_payload["key_envelope"].version == 1
     assert alice_payload["key_envelope"].ciphertext == "alice-ciphertext"
     assert bob_payload["key_envelope"].ciphertext == "bob-ciphertext"
+    assert alice_payload["key_id"] == alice.active_e2ee_key_id
+    assert bob_payload["key_id"] == bob.active_e2ee_key_id
+    assert alice_payload["status"] == "active"
     assert alice_payload["encrypted_private_key"] == "alice-ciphertext"
     assert alice_payload["private_key_iv"] == "alice-iv"
     assert "username" not in inspect.signature(auth.get_key_envelope).parameters
@@ -205,6 +210,102 @@ def test_key_envelope_is_bound_to_authenticated_user():
 
     route = next(
         route for route in auth.router.routes if route.path == "/me/key-envelope"
+    )
+    dependency_calls = {dependency.call for dependency in route.dependant.dependencies}
+    assert get_current_user in dependency_calls
+
+
+def test_historical_key_envelope_is_available_to_its_owner_only(monkeypatch):
+    key_id = UUID("b08a66f4-2b7a-49e9-a6b6-8a3a90bf9dc4")
+    owner = SimpleNamespace(id=1, username="alice")
+    historical_key = SimpleNamespace(
+        id=str(key_id),
+        user_id=1,
+        public_key={"kid": "alice-retired"},
+        encrypted_private_key="retired-ciphertext",
+        private_key_iv="retired-iv",
+        status="retired",
+    )
+
+    class FakeUserRepository:
+        def __init__(self, _db):
+            pass
+
+        async def get_e2ee_key_by_id(self, current_user, requested_key_id):
+            assert current_user is owner
+            assert requested_key_id == str(key_id)
+            return historical_key
+
+    monkeypatch.setattr(auth, "UserRepository", FakeUserRepository)
+    response = Response()
+    payload = asyncio.run(
+        auth.get_owned_key_envelope(
+            key_id,
+            response=response,
+            current_user=owner,
+            db=object(),
+        )
+    )
+
+    assert payload["key_id"] == str(key_id)
+    assert payload["status"] == "retired"
+    assert payload["public_key"] == historical_key.public_key
+    assert payload["encrypted_private_key"] == "retired-ciphertext"
+    assert payload["private_key_iv"] == "retired-iv"
+    assert response.headers["Cache-Control"] == "no-store"
+
+    route = next(
+        route
+        for route in auth.router.routes
+        if route.path == "/me/e2ee-keys/{key_id}/key-envelope"
+    )
+    dependency_calls = {dependency.call for dependency in route.dependant.dependencies}
+    assert get_current_user in dependency_calls
+
+
+def test_owner_can_list_only_its_encrypted_key_envelopes(monkeypatch):
+    owner = SimpleNamespace(id=1, username="alice")
+    active_key = SimpleNamespace(
+        id="b08a66f4-2b7a-49e9-a6b6-8a3a90bf9dc4",
+        public_key={"kid": "alice-current"},
+        encrypted_private_key="active-ciphertext",
+        private_key_iv="active-iv",
+        status="active",
+    )
+    retired_key = SimpleNamespace(
+        id="7ccae564-2846-4f5b-b5c3-8fbe7a0f7b5d",
+        public_key={"kid": "alice-old"},
+        encrypted_private_key="retired-ciphertext",
+        private_key_iv="retired-iv",
+        status="retired",
+    )
+
+    class FakeUserRepository:
+        def __init__(self, _db):
+            pass
+
+        async def list_e2ee_keys(self, current_user):
+            assert current_user is owner
+            return [active_key, retired_key]
+
+    monkeypatch.setattr(auth, "UserRepository", FakeUserRepository)
+    response = Response()
+    payload = asyncio.run(
+        auth.list_owned_key_envelopes(
+            response=response,
+            current_user=owner,
+            db=object(),
+        )
+    )
+
+    assert [item["key_id"] for item in payload] == [active_key.id, retired_key.id]
+    assert [item["status"] for item in payload] == ["active", "retired"]
+    assert response.headers["Cache-Control"] == "no-store"
+
+    route = next(
+        route
+        for route in auth.router.routes
+        if route.path == "/me/e2ee-keys/key-envelopes"
     )
     dependency_calls = {dependency.call for dependency in route.dependant.dependencies}
     assert get_current_user in dependency_calls
