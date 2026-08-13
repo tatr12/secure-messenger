@@ -34,6 +34,20 @@ function parse(envelope, overrides = {}) {
   );
 }
 
+function attachmentMetadata() {
+  return {
+    protocol: 'voiden.attachment',
+    version: 1,
+    id: '12345678-1234-4234-9234-123456789abc',
+    cipher: 'AES-GCM',
+    key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+    iv: 'AAAAAAAAAAAAAAAA',
+    name: 'report.pdf',
+    type: 'application/pdf',
+    size: 128,
+  };
+}
+
 test('legacy plaintext remains a normal readable message', () => {
   const event = parseMessageEvent('Старое сообщение', transport());
 
@@ -57,6 +71,23 @@ test('reply metadata is inside the versioned encrypted envelope', () => {
   assert.equal(event.replyToId, 'message-1');
   assert.equal(event.text, 'Ответ');
   assert.equal(event.legacy, false);
+});
+
+test('attachment secrets and filename stay inside the message envelope', () => {
+  const event = parse(
+    createMessageEnvelope({
+      eventId: 'message-file',
+      text: 'Документ',
+      attachment: attachmentMetadata(),
+    }),
+    { clientId: 'message-file' },
+  );
+  const [message] = materializeMessageEvents([event], 'alice');
+
+  assert.equal(event.attachment.name, 'report.pdf');
+  assert.equal(event.attachment.key, attachmentMetadata().key);
+  assert.equal(message.type, 'attachment');
+  assert.equal(message.attachment.id, attachmentMetadata().id);
 });
 
 test('authorized edits and deletes materialize without exposing server metadata', () => {
@@ -189,6 +220,28 @@ test('deleted messages do not remain unread', () => {
   const messages = materializeMessageEvents([base, deletion], 'alice');
 
   assert.deepEqual(buildUnreadMessageCounts(messages, 'alice'), {});
+});
+
+test('deleting a message also removes its attachment metadata', () => {
+  const base = parse(
+    createMessageEnvelope({
+      eventId: 'message-file',
+      text: '',
+      attachment: attachmentMetadata(),
+    }),
+  );
+  const deletion = parse(
+    createDeleteEnvelope({
+      eventId: 'delete-file',
+      targetId: 'message-file',
+    }),
+    { serverId: 2, clientId: 'delete-file' },
+  );
+
+  const [message] = materializeMessageEvents([base, deletion], 'alice');
+
+  assert.equal(message.deleted, true);
+  assert.equal(message.attachment, null);
 });
 
 test('loaded encrypted rows are compared with opaque server unread totals', () => {

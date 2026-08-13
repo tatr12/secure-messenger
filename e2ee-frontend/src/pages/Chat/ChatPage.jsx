@@ -216,6 +216,17 @@ export default function ChatPage({ messenger }) {
               options,
             )
           )}
+          sendAttachment={(file, caption, options) => (
+            messenger.sendAttachment(
+              messenger.activeChatUser,
+              file,
+              caption,
+              options,
+            )
+          )}
+          attachmentUploading={messenger.attachmentUploading}
+          attachmentDownloads={messenger.attachmentDownloads}
+          onDownloadAttachment={messenger.downloadAttachment}
           onRetryMessage={messenger.retryMessage}
           onEditMessage={(messageId, text) => (
             messenger.editMessage(

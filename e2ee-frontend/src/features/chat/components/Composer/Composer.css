@@ -65,6 +65,75 @@
   color: var(--color-text);
 }
 
+.composer__attachment {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: -4px 42px 0;
+  padding: 9px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-surface-soft);
+}
+
+.composer__attachment.has-error {
+  border-color: rgba(190, 38, 38, 0.28);
+  background: rgba(190, 38, 38, 0.06);
+}
+
+.composer__attachment > div {
+  min-width: 0;
+}
+
+.composer__attachment strong,
+.composer__attachment span {
+  display: block;
+}
+
+.composer__attachment strong {
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer__attachment span {
+  margin-top: 3px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.composer__attachment > button {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.composer__attachment > button:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.composer__file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
 .composer > button {
   width: 42px;
   height: 42px;
@@ -88,6 +157,12 @@
 .composer > button:hover {
   background: var(--color-surface-hover);
   color: var(--color-text);
+}
+
+.composer > button:disabled,
+.composer__field input:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
 }
 
 .composer > button:active {

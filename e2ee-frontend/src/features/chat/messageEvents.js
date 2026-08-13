@@ -1,3 +1,5 @@
+import { normalizeAttachmentMetadata } from '../../attachmentCrypto.js';
+
 export const MESSAGE_EVENT_PROTOCOL = 'voiden.message-event';
 export const MESSAGE_EVENT_VERSION = 1;
 export const MESSAGE_REACTIONS = ['👍', '❤️', '😂', '🔥'];
@@ -15,11 +17,23 @@ function createEnvelope(kind, eventId, values = {}) {
   };
 }
 
-export function createMessageEnvelope({ eventId, text, replyTo = null }) {
+export function createMessageEnvelope({
+  eventId,
+  text,
+  replyTo = null,
+  attachment = null,
+}) {
+  const normalizedAttachment = attachment
+    ? normalizeAttachmentMetadata(attachment)
+    : null;
+  if (attachment && !normalizedAttachment) {
+    throw new Error('Invalid encrypted attachment metadata');
+  }
   return createEnvelope('message', eventId, {
     message_id: eventId,
     text: String(text ?? ''),
     reply_to: replyTo || null,
+    attachment: normalizedAttachment,
   });
 }
 
@@ -110,12 +124,19 @@ export function parseMessageEvent(plaintext, transport = {}) {
   }
 
   if (envelope.kind === 'message') {
+    const attachment = envelope.attachment
+      ? normalizeAttachmentMetadata(envelope.attachment)
+      : null;
+    const text = String(envelope.text ?? '');
     return {
       ...common,
       kind: 'message',
       messageId: envelope.message_id || common.eventId,
-      text: String(envelope.text ?? ''),
+      text: envelope.attachment && !attachment && !text
+        ? '[Вложение повреждено]'
+        : text,
       replyToId: envelope.reply_to || null,
+      attachment,
       legacy: false,
     };
   }
@@ -186,8 +207,9 @@ export function materializeMessageEvents(events, currentUsername) {
         serverId: event.serverId,
         from: event.from,
         to: event.to,
-        type: 'text',
+        type: event.attachment ? 'attachment' : 'text',
         text: event.text,
+        attachment: event.attachment ?? null,
         createdAt: event.createdAt,
         updatedAt: event.createdAt,
         deliveredAt: event.deliveredAt,
@@ -222,6 +244,7 @@ export function materializeMessageEvents(events, currentUsername) {
     if (event.kind === 'delete') {
       if (canModifyMessage(event, target)) {
         target.text = '';
+        target.attachment = null;
         target.deleted = true;
         target.edited = false;
         target.updatedAt = event.createdAt ?? target.updatedAt;
@@ -258,7 +281,11 @@ export function materializeMessageEvents(events, currentUsername) {
         ? {
             id: message.replyToId,
             from: replyTarget?.from ?? null,
-            text: replyTarget?.text ?? '',
+            text: replyTarget?.text || (
+              replyTarget?.attachment
+                ? `Файл: ${replyTarget.attachment.name}`
+                : ''
+            ),
             deleted: Boolean(replyTarget?.deleted),
             available: Boolean(replyTarget),
           }
@@ -328,5 +355,6 @@ export function getMessageEventNotification(event) {
   if (event.kind === 'edit') return 'Сообщение изменено';
   if (event.kind === 'delete') return 'Сообщение удалено';
   if (event.kind === 'reaction') return `${event.emoji} Реакция на сообщение`;
+  if (event.attachment) return `Файл: ${event.attachment.name}`;
   return event.text;
 }

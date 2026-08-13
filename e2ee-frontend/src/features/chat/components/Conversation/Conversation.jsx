@@ -15,6 +15,9 @@ export default function Conversation({
   activeChatUser,
   activeChatDisplayName,
   sendMessage,
+  sendAttachment,
+  attachmentUploading,
+  attachmentDownloads,
   username,
   onOpenProfile,
   onUnavailableAction,
@@ -30,6 +33,7 @@ export default function Conversation({
   onEditMessage,
   onDeleteMessage,
   onToggleReaction,
+  onDownloadAttachment,
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [messageSearch, setMessageSearch] = useState('');
@@ -48,18 +52,21 @@ export default function Conversation({
     setSearchOpen(!searchOpen);
   };
 
-  const submitComposer = (text) => {
+  const submitComposer = async (text, { file } = {}) => {
     if (composerContext?.mode === 'edit') {
       const saved = onEditMessage?.(composerContext.message.id, text);
       if (saved !== false) setComposerContext(null);
       return saved;
     }
 
-    const sent = sendMessage(text, {
+    const options = {
       replyTo: composerContext?.mode === 'reply'
         ? composerContext.message.id
         : null,
-    });
+    };
+    const sent = file
+      ? await sendAttachment(file, text, options)
+      : sendMessage(text, options);
     if (sent !== false) setComposerContext(null);
     return sent;
   };
@@ -134,6 +141,8 @@ export default function Conversation({
         onToggleReaction={(message, emoji) => {
           onToggleReaction?.(message.id, emoji);
         }}
+        onDownloadAttachment={onDownloadAttachment}
+        attachmentDownloads={attachmentDownloads}
       />
 
       <Composer
@@ -143,6 +152,7 @@ export default function Conversation({
         onSend={submitComposer}
         context={composerContext}
         onCancelContext={() => setComposerContext(null)}
+        uploading={attachmentUploading}
       />
     </section>
   );

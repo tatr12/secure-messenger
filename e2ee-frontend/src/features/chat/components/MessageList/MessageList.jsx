@@ -18,6 +18,8 @@ export default function MessageList({
   onEditMessage,
   onDeleteMessage,
   onToggleReaction,
+  onDownloadAttachment,
+  attachmentDownloads = {},
 }) {
   const listRef = useRef(null);
   const scrollMetricsRef = useRef(null);
@@ -79,12 +81,17 @@ export default function MessageList({
                 deleted={message.deleted}
                 replyTo={message.replyTo}
                 reactions={message.reactions}
+                attachment={message.attachment}
+                attachmentDownloading={Boolean(
+                  attachmentDownloads[message.attachment?.id]
+                )}
                 highlightQuery={highlightQuery}
                 onRetry={() => onRetryMessage?.(message.id)}
                 onReply={onReplyMessage}
                 onEdit={onEditMessage}
                 onDelete={onDeleteMessage}
                 onToggleReaction={onToggleReaction}
+                onDownloadAttachment={onDownloadAttachment}
               />
             ))}
           </div>

@@ -1,3 +1,4 @@
+import hmac
 from datetime import UTC, datetime
 
 from sqlalchemy import case, func, or_, select, update
@@ -8,11 +9,16 @@ from app.key_envelopes import serialize_key_envelope_v2
 from app.models import (
     AuthSessionTable,
     ChatPreferenceTable,
+    EncryptedAttachmentTable,
     MessageTable,
     UserTable,
 )
 from app.schemas import KeyEnvelopeV2Schema, RegisterSchema, UpdateChatPreferenceSchema
 from app.security import hash_password
+
+
+class AttachmentConflictError(Exception):
+    pass
 
 
 class UserRepository:
@@ -252,6 +258,60 @@ class MessageRepository:
             await self.db.commit()
 
         return message
+
+
+class AttachmentRepository:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def get_by_id(self, attachment_id: str) -> EncryptedAttachmentTable | None:
+        return await self.db.get(EncryptedAttachmentTable, attachment_id)
+
+    async def get_sender_usage(self, sender: str) -> int:
+        stmt = select(
+            func.coalesce(func.sum(EncryptedAttachmentTable.ciphertext_size), 0)
+        ).where(EncryptedAttachmentTable.sender == sender)
+        result = await self.db.execute(stmt)
+        return int(result.scalar_one())
+
+    @staticmethod
+    def _matches(
+        existing: EncryptedAttachmentTable,
+        candidate: EncryptedAttachmentTable,
+    ) -> bool:
+        return (
+            existing.sender == candidate.sender
+            and existing.receiver == candidate.receiver
+            and existing.ciphertext_size == candidate.ciphertext_size
+            and hmac.compare_digest(existing.ciphertext, candidate.ciphertext)
+        )
+
+    async def save_idempotent(
+        self,
+        data: EncryptedAttachmentTable,
+    ) -> tuple[EncryptedAttachmentTable, bool]:
+        existing = await self.get_by_id(data.id)
+        if existing is not None:
+            if not self._matches(existing, data):
+                raise AttachmentConflictError
+            return existing, False
+
+        self.db.add(data)
+        try:
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
+            existing = await self.get_by_id(data.id)
+            if existing is None or not self._matches(existing, data):
+                raise AttachmentConflictError from None
+            return existing, False
+
+        await self.db.refresh(data)
+        return data, True
+
+    async def delete(self, attachment: EncryptedAttachmentTable) -> None:
+        await self.db.delete(attachment)
+        await self.db.commit()
 
 
 class ChatPreferenceRepository:

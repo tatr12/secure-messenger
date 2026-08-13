@@ -30,6 +30,15 @@ test('conversation search is case-insensitive and preserves message order', () =
   assert.equal(searchConversationMessages(conversation, '  '), conversation);
 });
 
+test('conversation search includes encrypted attachment filenames', () => {
+  const results = searchConversationMessages(
+    [{ id: 1, text: '', attachment: { name: 'Отчёт.pdf' } }],
+    'отчёт',
+  );
+
+  assert.deepEqual(results.map((message) => message.id), [1]);
+});
+
 test('chat summaries sort by activity and count only unread incoming messages', () => {
   const summaries = buildChatSummaries(
     ['charlie', 'bob', 'dave'],
@@ -70,6 +79,14 @@ test('chat preview identifies outgoing and failed messages truthfully', () => {
   assert.equal(
     getChatPreview({ from: 'alice', text: '', deleted: true }, 'alice'),
     'Сообщение удалено',
+  );
+  assert.equal(
+    getChatPreview({
+      from: 'bob',
+      text: '',
+      attachment: { name: 'photo.jpg', type: 'image/jpeg' },
+    }, 'alice'),
+    'Изображение: photo.jpg',
   );
 });
 

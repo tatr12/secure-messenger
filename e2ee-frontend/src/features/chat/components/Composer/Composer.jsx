@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import {
   Paperclip,
@@ -6,23 +6,62 @@ import {
   Send,
   X,
 } from 'lucide-react';
+import {
+  formatAttachmentSize,
+  MAX_ATTACHMENT_BYTES,
+} from '../../../../attachmentCrypto';
 
 import './Composer.css';
 
-export default function Composer({ onSend, context, onCancelContext }) {
+export default function Composer({
+  onSend,
+  context,
+  onCancelContext,
+  uploading = false,
+}) {
   const [text, setText] = useState(
     context?.mode === 'edit' ? context.message.text : '',
   );
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [fileError, setFileError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const fileInputRef = useRef(null);
+  const busy = uploading || submitting;
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
 
     const value = text.trim();
 
-    if (!value) return;
+    if ((!value && !selectedFile) || busy || fileError) return;
 
-    const accepted = onSend?.(value);
-    if (accepted !== false) setText('');
+    setSubmitting(true);
+    try {
+      const accepted = await onSend?.(value, { file: selectedFile });
+      if (accepted !== false) {
+        setText('');
+        setSelectedFile(null);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const selectFile = (file) => {
+    setFileError('');
+    if (!file) return;
+    if (file.size < 1) {
+      setSelectedFile(null);
+      setFileError('Нельзя отправить пустой файл');
+      return;
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      setSelectedFile(null);
+      setFileError('Максимальный размер файла — 5 МБ');
+      return;
+    }
+    setSelectedFile(file);
   };
 
   return (
@@ -58,10 +97,42 @@ export default function Composer({ onSend, context, onCancelContext }) {
         </div>
       )}
 
+      {(selectedFile || fileError) && (
+        <div className={`composer__attachment ${fileError ? 'has-error' : ''}`}>
+          <div>
+            <strong>{fileError || selectedFile.name}</strong>
+            {selectedFile && (
+              <span>{formatAttachmentSize(selectedFile.size)}</span>
+            )}
+          </div>
+          <button
+            type="button"
+            aria-label="Убрать вложение"
+            onClick={() => {
+              setSelectedFile(null);
+              setFileError('');
+              if (fileInputRef.current) fileInputRef.current.value = '';
+            }}
+          >
+            <X size={17} />
+          </button>
+        </div>
+      )}
+
+      <input
+        ref={fileInputRef}
+        className="composer__file-input"
+        type="file"
+        tabIndex={-1}
+        onChange={(event) => selectFile(event.target.files?.[0])}
+      />
+
       <button 
         type="button" 
         aria-label="Добавить файл" 
         title="Добавить файл"
+        disabled={busy || context?.mode === 'edit'}
+        onClick={() => fileInputRef.current?.click()}
       >
         <Paperclip size={19} strokeWidth={1.8} />
       </button>
@@ -73,9 +144,14 @@ export default function Composer({ onSend, context, onCancelContext }) {
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder={context?.mode === 'edit' ? 'Новый текст...' : 'Сообщение...'}
+          placeholder={busy
+            ? 'Шифруем и отправляем…'
+            : context?.mode === 'edit'
+              ? 'Новый текст...'
+              : 'Сообщение...'}
           aria-label="Сообщение"
           autoFocus={Boolean(context)}
+          disabled={busy}
         />
       </label>
 
@@ -84,6 +160,7 @@ export default function Composer({ onSend, context, onCancelContext }) {
         type="submit"
         aria-label="Отправить"
         title="Отправить"
+        disabled={busy || (!text.trim() && !selectedFile) || Boolean(fileError)}
       >
         <Send size={18} strokeWidth={1.9} />
       </button>

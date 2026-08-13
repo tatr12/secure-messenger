@@ -21,6 +21,16 @@ import {
   listChatPreferences,
   updateChatPreference,
 } from './chatPreferencesApi';
+import {
+  deleteEncryptedAttachment,
+  fetchEncryptedAttachment,
+  uploadEncryptedAttachment,
+} from './attachmentApi';
+import {
+  decryptAttachmentCiphertext,
+  encryptAttachmentFile,
+  sanitizeAttachmentName,
+} from './attachmentCrypto';
 import { buildWebSocketProtocols, buildWebSocketUrl } from './websocketUrl';
 import { formatMessageTime } from './features/chat/messageDates';
 import { advanceMessageStatus } from './features/chat/messageStatus';
@@ -80,6 +90,8 @@ export function useMessenger() {
   const [historyPartners, setHistoryPartners] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
+  const [attachmentUploading, setAttachmentUploading] = useState(false);
+  const [attachmentDownloads, setAttachmentDownloads] = useState({});
   const [wsStatus, setWsStatus] = useState('offline');
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [viewingPartnerProfile, setViewingPartnerProfile] = useState(null);
@@ -106,6 +118,9 @@ export function useMessenger() {
   const sessionLifecycleRef = useRef(null);
   const chatPreferencesRef = useRef({});
   const activeChatUserRef = useRef('');
+  const attachmentUploadOperationRef = useRef(null);
+  const attachmentDownloadIdsRef = useRef(new Set());
+  const pendingAttachmentDeletesRef = useRef(new Map());
 
   if (sessionLifecycleRef.current === null) {
     sessionLifecycleRef.current = createSessionLifecycle();
@@ -165,11 +180,16 @@ export function useMessenger() {
     receivedMessageIdsRef.current.clear();
     messageEventsRef.current = [];
     messageEventQueueRef.current.reset();
+    attachmentUploadOperationRef.current = null;
+    attachmentDownloadIdsRef.current.clear();
+    pendingAttachmentDeletesRef.current.clear();
     historyBeforeIdRef.current = null;
     historyLoadingRef.current = false;
     chatPreferencesRef.current = {};
     setHistoryLoading(false);
     setHasOlderMessages(false);
+    setAttachmentUploading(false);
+    setAttachmentDownloads({});
     setChatPreferences({});
     setChatPreferenceSaving({});
     setWsStatus('offline');
@@ -265,6 +285,8 @@ export function useMessenger() {
     const outboundQueue = outboundQueueRef.current;
     const deliveryReceiptQueue = deliveryReceiptQueueRef.current;
     const receivedMessageIds = receivedMessageIdsRef.current;
+    const attachmentDownloadIds = attachmentDownloadIdsRef.current;
+    const pendingAttachmentDeletes = pendingAttachmentDeletesRef.current;
 
     return () => {
       sessionLifecycleRef.current.end();
@@ -274,6 +296,9 @@ export function useMessenger() {
       receivedMessageIds.clear();
       messageEventsRef.current = [];
       messageEventQueueRef.current.reset();
+      attachmentUploadOperationRef.current = null;
+      attachmentDownloadIds.clear();
+      pendingAttachmentDeletes.clear();
       myKeysRef.current = { publicKey: null, privateKey: null };
       sessionTokenRef.current = null;
       sessionRefreshPromiseRef.current = null;
@@ -1290,6 +1315,16 @@ export function useMessenger() {
 
       if (data.type === 'message_ack') {
         outboundQueueRef.current.delete(data.client_id);
+        const attachmentToDelete = pendingAttachmentDeletesRef.current.get(
+          data.client_id,
+        );
+        pendingAttachmentDeletesRef.current.delete(data.client_id);
+        if (attachmentToDelete) {
+          void removeEncryptedAttachment(
+            attachmentToDelete,
+            sessionGeneration,
+          );
+        }
         updateMessageEvents((events) => events.map((item) => (
           item.clientId === data.client_id
             ? {
@@ -1518,6 +1553,7 @@ export function useMessenger() {
     } catch (error) {
       if (lifecycle.isActive(sessionGeneration)) {
         outboundQueueRef.current.delete(clientId);
+        pendingAttachmentDeletesRef.current.delete(clientId);
         updateMessageEvents((events) => events.map((item) => (
           item.clientId === clientId
             ? { ...item, status: 'error' }
@@ -1601,6 +1637,178 @@ export function useMessenger() {
     return eventId;
   }
 
+  async function sendAttachment(
+    currentTarget,
+    file,
+    caption = '',
+    options = {},
+  ) {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    const accessToken = sessionTokenRef.current;
+    if (
+      !currentTarget ||
+      !file ||
+      attachmentUploadOperationRef.current ||
+      !accessToken ||
+      !myKeysRef.current.privateKey ||
+      !lifecycle.isActive(sessionGeneration)
+    ) return false;
+
+    const operationId = window.crypto.randomUUID();
+    const attachmentId = window.crypto.randomUUID();
+    attachmentUploadOperationRef.current = operationId;
+    setAttachmentUploading(true);
+    let ciphertext = null;
+    let attachmentUploaded = false;
+    let messageQueued = false;
+
+    try {
+      const encrypted = await encryptAttachmentFile(file, attachmentId);
+      ciphertext = encrypted.ciphertext;
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      const upload = await uploadEncryptedAttachment(
+        accessToken,
+        currentTarget,
+        attachmentId,
+        ciphertext,
+      );
+      attachmentUploaded = true;
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      if (
+        upload.id !== attachmentId ||
+        upload.ciphertext_size !== ciphertext.byteLength
+      ) {
+        throw new Error('Сервер вернул некорректные данные вложения');
+      }
+
+      const eventId = window.crypto.randomUUID();
+      enqueueMessageEvent(
+        currentTarget,
+        createMessageEnvelope({
+          eventId,
+          text: String(caption ?? '').trim(),
+          replyTo: options.replyTo ?? null,
+          attachment: encrypted.metadata,
+        }),
+      );
+      messageQueued = true;
+      return eventId;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Attachment] Не удалось отправить вложение', error);
+        showNotification(
+          error?.message || 'Не удалось отправить вложение.',
+          'error',
+        );
+      }
+      return false;
+    } finally {
+      if (attachmentUploaded && !messageQueued) {
+        await deleteEncryptedAttachment(accessToken, attachmentId).catch(
+          (cleanupError) => {
+            console.warn(
+              '[Attachment] Не удалось очистить незавершённую загрузку',
+              cleanupError,
+            );
+          },
+        );
+      }
+      if (ciphertext) new Uint8Array(ciphertext).fill(0);
+      if (attachmentUploadOperationRef.current === operationId) {
+        attachmentUploadOperationRef.current = null;
+        if (lifecycle.isActive(sessionGeneration)) {
+          setAttachmentUploading(false);
+        }
+      }
+    }
+  }
+
+  async function downloadAttachment(attachment) {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    const accessToken = sessionTokenRef.current;
+    if (
+      !attachment?.id ||
+      !accessToken ||
+      !lifecycle.isActive(sessionGeneration) ||
+      attachmentDownloadIdsRef.current.has(attachment.id)
+    ) return false;
+
+    attachmentDownloadIdsRef.current.add(attachment.id);
+    setAttachmentDownloads((current) => ({
+      ...current,
+      [attachment.id]: true,
+    }));
+    let plaintext = null;
+
+    try {
+      const ciphertext = await fetchEncryptedAttachment(
+        accessToken,
+        attachment.id,
+      );
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      plaintext = await decryptAttachmentCiphertext(ciphertext, attachment);
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      const blob = new Blob([plaintext], { type: attachment.type });
+      new Uint8Array(plaintext).fill(0);
+      plaintext = null;
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = sanitizeAttachmentName(attachment.name);
+      link.rel = 'noopener';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      showNotification('Вложение расшифровано и скачано.', 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Attachment] Не удалось скачать вложение', error);
+        showNotification(
+          'Не удалось проверить и расшифровать вложение.',
+          'error',
+        );
+      }
+      return false;
+    } finally {
+      if (plaintext) new Uint8Array(plaintext).fill(0);
+      attachmentDownloadIdsRef.current.delete(attachment.id);
+      if (lifecycle.isActive(sessionGeneration)) {
+        setAttachmentDownloads((current) => {
+          const next = { ...current };
+          delete next[attachment.id];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function removeEncryptedAttachment(
+    attachmentId,
+    sessionGeneration,
+  ) {
+    const lifecycle = sessionLifecycleRef.current;
+    const accessToken = sessionTokenRef.current;
+    if (!accessToken || !lifecycle.isActive(sessionGeneration)) return;
+
+    try {
+      await deleteEncryptedAttachment(accessToken, attachmentId);
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.warn(
+          '[Attachment] Не удалось удалить зашифрованный файл после сообщения',
+          error,
+        );
+      }
+    }
+  }
+
   function retryMessage(messageId) {
     const failedEvent = messageEventsRef.current.find(
       (item) => (
@@ -1624,6 +1832,7 @@ export function useMessenger() {
         eventId: failedEvent.eventId,
         text: failedEvent.text,
         replyTo: failedEvent.replyToId,
+        attachment: failedEvent.attachment,
       }),
       failedEvent.time,
     );
@@ -1661,13 +1870,19 @@ export function useMessenger() {
       target.deleted
     ) return false;
 
-    enqueueMessageEvent(
+    const eventId = enqueueMessageEvent(
       currentTarget,
       createDeleteEnvelope({
         eventId: window.crypto.randomUUID(),
         targetId: messageId,
       }),
     );
+    if (target.attachment?.id) {
+      pendingAttachmentDeletesRef.current.set(
+        eventId,
+        target.attachment.id,
+      );
+    }
     return true;
   }
 
@@ -1702,6 +1917,9 @@ export function useMessenger() {
     receivedMessageIdsRef.current.clear();
     messageEventsRef.current = [];
     messageEventQueueRef.current.reset();
+    attachmentUploadOperationRef.current = null;
+    attachmentDownloadIdsRef.current.clear();
+    pendingAttachmentDeletesRef.current.clear();
     historyBeforeIdRef.current = null;
     historyLoadingRef.current = false;
     chatPreferencesRef.current = {};
@@ -1740,6 +1958,8 @@ export function useMessenger() {
     setHistoryPartners([]);
     setHistoryLoading(false);
     setHasOlderMessages(false);
+    setAttachmentUploading(false);
+    setAttachmentDownloads({});
     setChatPartners([]);
     setUserCache({});
     setActiveChatUser('');
@@ -1808,6 +2028,8 @@ export function useMessenger() {
     historyPartners,
     historyLoading,
     hasOlderMessages,
+    attachmentUploading,
+    attachmentDownloads,
     loadOlderMessages,
     wsStatus,
     isProfileOpen, setIsProfileOpen,
@@ -1816,7 +2038,8 @@ export function useMessenger() {
     sessions, sessionsLoading, loadSessions, revokeDeviceSession,
     viewingPartnerProfile, setViewingPartnerProfile,
     toasts, showNotification, dismissToast, // Выводим управление пушами наружу
-    handleAuth, sendMessage, retryMessage, editMessage, deleteMessage,
+    handleAuth, sendMessage, sendAttachment, downloadAttachment,
+    retryMessage, editMessage, deleteMessage,
     toggleMessageReaction, sendReadReceipt, logout, switchAccount,
     changeProfileData, saveChatPreference, tryStartChat,
     fetchAndCacheUser, inspectPartnerProfile

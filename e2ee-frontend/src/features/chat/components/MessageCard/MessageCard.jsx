@@ -3,12 +3,17 @@ import {
   Check,
   CheckCheck,
   Clock3,
+  Download,
+  File,
+  Image,
+  LoaderCircle,
   MoreHorizontal,
   Pencil,
   Reply,
   RotateCcw,
   Trash2,
 } from 'lucide-react';
+import { formatAttachmentSize } from '../../../../attachmentCrypto';
 import { MESSAGE_REACTIONS } from '../../messageEvents';
 import { getMessageStatusLabel } from '../../messageStatus';
 
@@ -54,12 +59,15 @@ export default function MessageCard({
   deleted = false,
   replyTo = null,
   reactions = [],
+  attachment = null,
+  attachmentDownloading = false,
   highlightQuery = '',
   onRetry,
   onReply,
   onEdit,
   onDelete,
   onToggleReaction,
+  onDownloadAttachment,
 }) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
@@ -98,9 +106,39 @@ export default function MessageCard({
       {deleted ? (
         <p className="message-card__deleted">Сообщение удалено</p>
       ) : (
-        <p className="message-card__text">
-          {highlightText(text, highlightQuery)}
-        </p>
+        <>
+          {attachment && (
+            <div className="message-card__attachment">
+              <span className="message-card__attachment-icon">
+                {attachment.type.startsWith('image/')
+                  ? <Image size={21} />
+                  : <File size={21} />}
+              </span>
+              <span className="message-card__attachment-info">
+                <strong>{attachment.name}</strong>
+                <small>
+                  {formatAttachmentSize(attachment.size)} · E2EE
+                </small>
+              </span>
+              <button
+                type="button"
+                aria-label={`Скачать ${attachment.name}`}
+                title="Расшифровать и скачать"
+                disabled={attachmentDownloading}
+                onClick={() => onDownloadAttachment?.(attachment)}
+              >
+                {attachmentDownloading
+                  ? <LoaderCircle className="is-spinning" size={18} />
+                  : <Download size={18} />}
+              </button>
+            </div>
+          )}
+          {text && (
+            <p className="message-card__text">
+              {highlightText(text, highlightQuery)}
+            </p>
+          )}
+        </>
       )}
 
       {!deleted && reactions.length > 0 && (

@@ -16,7 +16,10 @@ export function searchConversationMessages(messages, query) {
 
   return messages.filter((message) => {
     const text = message.text ?? message.content ?? '';
-    return text.toLocaleLowerCase('ru-RU').includes(normalizedQuery);
+    const attachmentName = message.attachment?.name ?? '';
+    return `${text} ${attachmentName}`
+      .toLocaleLowerCase('ru-RU')
+      .includes(normalizedQuery);
   });
 }
 
@@ -114,7 +117,10 @@ export function getChatPreview(message, currentUsername, hasHistory = false) {
   if (message.deleted) return 'Сообщение удалено';
 
   const text = String(message.text ?? message.content ?? '').trim();
-  const preview = text || 'Зашифрованное сообщение';
+  const attachmentLabel = message.attachment
+    ? `${message.attachment.type?.startsWith('image/') ? 'Изображение' : 'Файл'}: ${message.attachment.name}`
+    : '';
+  const preview = text || attachmentLabel || 'Зашифрованное сообщение';
   if (message.from !== currentUsername) return preview;
   if (message.status === 'error') return `Не отправлено: ${preview}`;
   return `Вы: ${preview}`;
