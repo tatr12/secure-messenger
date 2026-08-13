@@ -17,10 +17,13 @@ export default function MessageList({
   onReplyMessage,
   onEditMessage,
   onDeleteMessage,
+  onDeleteMessageForSelf,
+  onForwardMessage,
   onToggleReaction,
   onDownloadAttachment,
   onPreviewAttachment,
   attachmentProcessing = {},
+  messageActions = {},
   interactionDisabled = false,
 }) {
   const listRef = useRef(null);
@@ -92,9 +95,12 @@ export default function MessageList({
                 onReply={onReplyMessage}
                 onEdit={onEditMessage}
                 onDelete={onDeleteMessage}
+                onDeleteForSelf={onDeleteMessageForSelf}
+                onForward={onForwardMessage}
                 onToggleReaction={onToggleReaction}
                 onDownloadAttachment={onDownloadAttachment}
                 onPreviewAttachment={onPreviewAttachment}
+                messageDeleting={Boolean(messageActions[`message:${message.id}`])}
                 interactionDisabled={interactionDisabled}
               />
             ))}

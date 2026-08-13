@@ -23,7 +23,8 @@ import {
   revokeOtherSessions,
   revokeSession,
 } from './sessionApi';
-import { updateProfile } from './profileApi';
+import { updateAvatar, updateProfile } from './profileApi';
+import { prepareAvatarDataUrl } from './avatarImage';
 import {
   indexChatPreferences,
   listChatPreferences,
@@ -34,6 +35,11 @@ import {
   listContacts,
   removeContact as removeContactRequest,
 } from './contactsApi';
+import {
+  clearConversationForSelf as clearConversationForSelfRequest,
+  deleteConversationForBoth as deleteConversationForBothRequest,
+  hideMessageForSelf as hideMessageForSelfRequest,
+} from './conversationApi';
 import {
   deleteEncryptedAttachment,
   fetchEncryptedAttachment,
@@ -107,6 +113,7 @@ export function useMessenger() {
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [bio, setBio] = useState(DEFAULT_BIO);
+  const [avatarUrl, setAvatarUrl] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -133,6 +140,7 @@ export function useMessenger() {
   const [contacts, setContacts] = useState([]);
   const [contactsLoading, setContactsLoading] = useState(false);
   const [contactActions, setContactActions] = useState({});
+  const [conversationActions, setConversationActions] = useState({});
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [e2eeKey, setE2EEKey] = useState(null);
@@ -196,6 +204,21 @@ export function useMessenger() {
       currentUsername,
     );
   };
+
+  function removeConversationFromMemory(partner) {
+    if (!partner) return;
+
+    const messages = updateMessageEvents((events) => events.filter((event) => (
+      !(
+        (event.from === username && event.to === partner) ||
+        (event.from === partner && event.to === username)
+      )
+    )));
+    setUnreadCounts(buildUnreadMessageCounts(messages, username));
+    setChatPartners((current) => current.filter((item) => item !== partner));
+    setHistoryPartners((current) => current.filter((item) => item !== partner));
+    setActiveChatUser((current) => (current === partner ? '' : current));
+  }
 
   function clearInMemoryKeys() {
     myKeysRef.current.privateKeys?.clear();
@@ -328,6 +351,7 @@ export function useMessenger() {
     setContacts([]);
     setContactsLoading(false);
     setContactActions({});
+    setConversationActions({});
     setContactKeyWarnings({});
     setWsStatus('offline');
     return generation;
@@ -795,6 +819,42 @@ export function useMessenger() {
       if (lifecycle.isActive(sessionGeneration)) {
         console.error('[PROFILE] Не удалось обновить профиль', error);
         showNotification('Не удалось сохранить профиль.', 'error');
+      }
+      return false;
+    }
+  }
+
+  async function changeAvatar(file) {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    try {
+      const avatarDataUrl = await prepareAvatarDataUrl(file);
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      const requestAvatarUpdate = () => updateAvatar(
+        sessionTokenRef.current,
+        avatarDataUrl,
+      );
+      let data;
+      try {
+        data = await requestAvatarUpdate();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        data = await requestAvatarUpdate();
+      }
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      setAvatarUrl(data.avatar_url || '');
+      showNotification('Аватар обновлён.', 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[PROFILE] Не удалось обновить аватар', error);
+        showNotification(error.message || 'Не удалось обновить аватар.', 'error');
       }
       return false;
     }
@@ -1653,6 +1713,7 @@ export function useMessenger() {
           setDisplayName(loggedUser.display_name || loggedUser.username);
           setEmail(loggedUser.email || '');
           setBio(loggedUser.bio || DEFAULT_BIO);
+          setAvatarUrl(loggedUser.avatar_url || '');
           setIsLoggedIn(true);
 
           scheduleSessionRefresh(
@@ -1767,6 +1828,7 @@ export function useMessenger() {
         setDisplayName(loggedUser.display_name || loggedUser.username);
         setEmail(loggedUser.email || '');
         setBio(loggedUser.bio || DEFAULT_BIO);
+        setAvatarUrl(loggedUser.avatar_url || '');
         setIsLoggedIn(true);
 
         scheduleSessionRefresh(
@@ -1897,6 +1959,12 @@ export function useMessenger() {
               }
             : eventItem
         )), user);
+        return;
+      }
+
+      if (data.type === 'conversation_deleted') {
+        removeConversationFromMemory(data.partner);
+        showNotification('Диалог удалён у обоих участников.', 'info');
         return;
       }
 
@@ -2253,6 +2321,7 @@ export function useMessenger() {
       eventId,
       text: currentMessage,
       replyTo: options.replyTo ?? null,
+      forwarded: options.forwarded === true,
     });
     enqueueMessageEvent(currentTarget, envelope);
     setMessage('');
@@ -2334,6 +2403,7 @@ export function useMessenger() {
           text: String(caption ?? '').trim(),
           replyTo: options.replyTo ?? null,
           attachment: encrypted.metadata,
+          forwarded: options.forwarded === true,
         }),
       );
       messageQueued = true;
@@ -2506,6 +2576,7 @@ export function useMessenger() {
         text: failedEvent.text,
         replyTo: failedEvent.replyToId,
         attachment: failedEvent.attachment,
+        forwarded: failedEvent.forwarded === true,
       }),
       failedEvent.time,
     );
@@ -2535,7 +2606,7 @@ export function useMessenger() {
     return true;
   }
 
-  function deleteMessage(currentTarget, messageId) {
+  function deleteMessageForEveryone(currentTarget, messageId) {
     const target = allMessages.find((item) => item.id === messageId);
     if (
       !currentTarget ||
@@ -2559,6 +2630,197 @@ export function useMessenger() {
       );
     }
     return true;
+  }
+
+  async function forwardMessage(messageToForward, targetUsername) {
+    if (
+      !messageToForward ||
+      messageToForward.deleted ||
+      !targetUsername ||
+      targetUsername === username ||
+      isContactKeyVerificationRequired(targetUsername)
+    ) return false;
+
+    if (!messageToForward.attachment) {
+      return sendMessage(targetUsername, messageToForward.text || '', {
+        forwarded: true,
+      });
+    }
+
+    const sourceAttachment = messageToForward.attachment;
+    const blob = await decryptAttachmentToBlob(sourceAttachment);
+    if (!blob) return false;
+
+    const file = new File(
+      [blob],
+      sanitizeAttachmentName(sourceAttachment.name),
+      { type: sourceAttachment.type || blob.type },
+    );
+    return sendAttachment(targetUsername, file, messageToForward.text || '', {
+      forwarded: true,
+    });
+  }
+
+  async function deleteMessageForSelf(currentTarget, messageId) {
+    const target = allMessages.find((item) => item.id === messageId);
+    if (!currentTarget || !target || !Number.isInteger(target.serverId)) {
+      return false;
+    }
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    setConversationActions((current) => ({
+      ...current,
+      [`message:${messageId}`]: 'deleting',
+    }));
+    try {
+      const requestDelete = () => hideMessageForSelfRequest(
+        sessionTokenRef.current,
+        target.serverId,
+      );
+      try {
+        await requestDelete();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        await requestDelete();
+      }
+
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      const messages = updateMessageEvents((events) => events.filter((event) => (
+        event.messageId !== messageId && event.targetId !== messageId
+      )));
+      setUnreadCounts(buildUnreadMessageCounts(messages, username));
+      showNotification('Сообщение удалено только у вас.', 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Messages] Не удалось удалить сообщение у себя', error);
+        showNotification('Не удалось удалить сообщение у вас.', 'error');
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setConversationActions((current) => {
+          const next = { ...current };
+          delete next[`message:${messageId}`];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function clearChatForSelf(partner) {
+    if (!partner) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    setConversationActions((current) => ({
+      ...current,
+      [`chat:${partner}`]: 'clearing',
+    }));
+    try {
+      const requestClear = () => clearConversationForSelfRequest(
+        sessionTokenRef.current,
+        partner,
+      );
+      try {
+        await requestClear();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        await requestClear();
+      }
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      setChatPreferences((current) => {
+        const next = {
+          ...current,
+          [partner]: {
+            ...(current[partner] || {}),
+            partner,
+            clearedAt: new Date().toISOString(),
+          },
+        };
+        chatPreferencesRef.current = next;
+        return next;
+      });
+      removeConversationFromMemory(partner);
+      showNotification('Диалог удалён только у вас.', 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Chat] Не удалось удалить диалог у себя', error);
+        showNotification('Не удалось удалить диалог у вас.', 'error');
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setConversationActions((current) => {
+          const next = { ...current };
+          delete next[`chat:${partner}`];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function deleteChatForBoth(partner) {
+    if (!partner) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    setConversationActions((current) => ({
+      ...current,
+      [`chat:${partner}`]: 'deleting',
+    }));
+    try {
+      const requestDelete = () => deleteConversationForBothRequest(
+        sessionTokenRef.current,
+        partner,
+      );
+      try {
+        await requestDelete();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        await requestDelete();
+      }
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      removeConversationFromMemory(partner);
+      showNotification('Диалог удалён у обоих участников.', 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Chat] Не удалось удалить диалог у обоих', error);
+        showNotification('Не удалось удалить диалог у обоих.', 'error');
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setConversationActions((current) => {
+          const next = { ...current };
+          delete next[`chat:${partner}`];
+          return next;
+        });
+      }
+    }
   }
 
   function toggleMessageReaction(currentTarget, messageId, emoji) {
@@ -2630,6 +2892,7 @@ export function useMessenger() {
     setDisplayName('');
     setEmail('');
     setBio(DEFAULT_BIO);
+    setAvatarUrl('');
     setPassword('');
     setConfirmPassword('');
     setAllMessages([]);
@@ -2654,6 +2917,7 @@ export function useMessenger() {
     setContacts([]);
     setContactsLoading(false);
     setContactActions({});
+    setConversationActions({});
     setSessions([]);
     setSessionsLoading(false);
     setE2EEKey(null);
@@ -2699,6 +2963,7 @@ export function useMessenger() {
     displayName, setDisplayName,
     email, setEmail,
     bio, setBio,
+    avatarUrl,
     password, setPassword,
     confirmPassword, setConfirmPassword,
     isLoggedIn,
@@ -2722,6 +2987,7 @@ export function useMessenger() {
     searchQuery, setSearchQuery,
     searchResults,
     contacts, contactsLoading, contactActions,
+    conversationActions,
     loadContacts, addContact, removeContact,
     sessions, sessionsLoading, loadSessions, revokeDeviceSession,
     revokeOtherDeviceSessions,
@@ -2731,9 +2997,12 @@ export function useMessenger() {
     toasts, showNotification, dismissToast, // Выводим управление пушами наружу
     handleAuth, sendMessage, sendAttachment, downloadAttachment,
     previewAttachment,
-    retryMessage, editMessage, deleteMessage,
+    retryMessage, editMessage,
+    deleteMessageForSelf, deleteMessageForEveryone,
+    clearChatForSelf, deleteChatForBoth,
+    forwardMessage,
     toggleMessageReaction, sendReadReceipt, logout, switchAccount,
-    changeProfileData, saveChatPreference, tryStartChat,
+    changeProfileData, changeAvatar, saveChatPreference, tryStartChat,
     fetchAndCacheUser, inspectPartnerProfile, verifyPartnerKey
   };
 }

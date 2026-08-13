@@ -5,6 +5,7 @@ import {
   searchConversationMessages,
 } from '../../conversationMessages';
 import Composer from '../Composer/Composer';
+import ForwardDialog from '../ForwardDialog/ForwardDialog';
 import MessageList from '../MessageList/MessageList';
 import TopBar from '../TopBar/TopBar';
 
@@ -30,16 +31,26 @@ export default function Conversation({
   onTogglePin,
   onToggleMute,
   onToggleArchive,
+  onClearChat,
+  onDeleteChatForBoth,
+  chatDeleting,
   onEditMessage,
   onDeleteMessage,
+  onDeleteMessageForSelf,
+  onForwardMessage,
   onToggleReaction,
   onDownloadAttachment,
   onPreviewAttachment,
+  chatPartners,
+  contacts,
+  userCache,
+  messageActions,
   contactKeyWarning = null,
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [messageSearch, setMessageSearch] = useState('');
   const [composerContext, setComposerContext] = useState(null);
+  const [forwardCandidate, setForwardCandidate] = useState(null);
   const conversationMessages = useMemo(
     () => getConversationMessages(messages, username, activeChatUser),
     [activeChatUser, messages, username],
@@ -91,6 +102,9 @@ export default function Conversation({
           onTogglePin={onTogglePin}
           onToggleMute={onToggleMute}
           onToggleArchive={onToggleArchive}
+          onClearChat={onClearChat}
+          onDeleteChatForBoth={onDeleteChatForBoth}
+          chatDeleting={chatDeleting}
         />
 
         {searchOpen && (
@@ -159,12 +173,20 @@ export default function Conversation({
             setComposerContext(null);
           }
         }}
+        onDeleteMessageForSelf={(message) => {
+          onDeleteMessageForSelf?.(message.id);
+          if (composerContext?.message.id === message.id) {
+            setComposerContext(null);
+          }
+        }}
+        onForwardMessage={(message) => setForwardCandidate(message)}
         onToggleReaction={(message, emoji) => {
           onToggleReaction?.(message.id, emoji);
         }}
         onDownloadAttachment={onDownloadAttachment}
         onPreviewAttachment={onPreviewAttachment}
         attachmentProcessing={attachmentProcessing}
+        messageActions={messageActions}
         interactionDisabled={keyVerificationRequired}
       />
 
@@ -178,6 +200,18 @@ export default function Conversation({
         uploading={attachmentUploading}
         disabled={keyVerificationRequired}
       />
+
+      {forwardCandidate && (
+        <ForwardDialog
+          message={forwardCandidate}
+          chatPartners={chatPartners}
+          contacts={contacts}
+          userCache={userCache}
+          currentUsername={username}
+          onForward={onForwardMessage}
+          onClose={() => setForwardCandidate(null)}
+        />
+      )}
     </section>
   );
 }

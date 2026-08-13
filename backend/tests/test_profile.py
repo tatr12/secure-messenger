@@ -2,10 +2,11 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from fastapi import Response
 from pydantic import ValidationError
 
 from app.routers import auth
-from app.schemas import UpdateProfileSchema
+from app.schemas import UpdateAvatarSchema, UpdateProfileSchema
 
 
 def test_authenticated_profile_update_returns_persisted_values(monkeypatch):
@@ -45,3 +46,42 @@ def test_authenticated_profile_update_returns_persisted_values(monkeypatch):
 def test_profile_update_rejects_a_blank_display_name():
     with pytest.raises(ValidationError):
         UpdateProfileSchema(display_name="   ", bio="Secure by default")
+
+
+def test_avatar_schema_only_accepts_small_raster_data_urls():
+    valid_png = "data:image/png;base64,iVBORw0KGgoAAAAAAAAAAA=="
+
+    avatar = UpdateAvatarSchema(avatar_data_url=valid_png)
+
+    assert avatar.avatar_data_url == valid_png
+    with pytest.raises(ValidationError):
+        UpdateAvatarSchema(avatar_data_url="data:image/svg+xml;base64,PHN2Zz4=")
+
+
+def test_authenticated_avatar_update_returns_only_the_saved_data_url(monkeypatch):
+    user = SimpleNamespace(username="alice")
+    avatar_url = "data:image/png;base64,iVBORw0KGgoAAAAAAAAAAA=="
+    persisted = SimpleNamespace(avatar_url=avatar_url)
+
+    class FakeUserRepository:
+        def __init__(self, _db):
+            pass
+
+        async def update_user_avatar(self, username, value):
+            assert username == user.username
+            assert value == avatar_url
+            return persisted
+
+    monkeypatch.setattr(auth, "UserRepository", FakeUserRepository)
+    response = Response()
+    payload = asyncio.run(
+        auth.update_avatar(
+            UpdateAvatarSchema(avatar_data_url=avatar_url),
+            response=response,
+            current_user=user,
+            db=object(),
+        )
+    )
+
+    assert payload == {"avatar_url": avatar_url}
+    assert response.headers["cache-control"] == "no-store"

@@ -1,9 +1,10 @@
 import hmac
 from datetime import UTC, datetime
 
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.e2ee_keys import get_public_key_fingerprint
 from app.key_envelopes import serialize_key_envelope_v2
@@ -13,6 +14,7 @@ from app.models import (
     ContactTable,
     EncryptedAttachmentTable,
     MessageTable,
+    MessageVisibilityTable,
     UserE2EEKeyTable,
     UserTable,
 )
@@ -215,6 +217,18 @@ class UserRepository:
             await self.db.commit()
         return db_user
 
+    async def update_user_avatar(
+        self,
+        username: str,
+        avatar_url: str | None,
+    ) -> UserTable | None:
+        db_user = await self.get_by_username(username)
+        if db_user:
+            db_user.avatar_url = avatar_url
+            await self.db.commit()
+            await self.db.refresh(db_user)
+        return db_user
+
 
 class ContactRepository:
     """Persistence for one-way user-owned address-book entries."""
@@ -346,31 +360,60 @@ class MessageRepository:
         await self.db.refresh(data)
         return data, True
 
-    async def get_history(self, username: str) -> list[MessageTable]:
+    @staticmethod
+    def _visible_messages_stmt(username: str, user_id: int):
+        """Select messages visible to one user after local deletions and clears."""
+        partner = aliased(UserTable)
+        preference = aliased(ChatPreferenceTable)
+        visibility = aliased(MessageVisibilityTable)
+        partner_username = case(
+            (MessageTable.sender == username, MessageTable.receiver),
+            else_=MessageTable.sender,
+        )
         stmt = (
             select(MessageTable)
-            .where(
-                or_(MessageTable.sender == username, MessageTable.receiver == username)
+            .join(partner, partner.username == partner_username)
+            .outerjoin(
+                preference,
+                and_(
+                    preference.user_id == user_id,
+                    preference.partner_id == partner.id,
+                ),
             )
-            .order_by(MessageTable.created_at.asc())
+            .outerjoin(
+                visibility,
+                and_(
+                    visibility.user_id == user_id,
+                    visibility.message_id == MessageTable.id,
+                ),
+            )
+            .where(
+                or_(MessageTable.sender == username, MessageTable.receiver == username),
+                visibility.id.is_(None),
+                or_(
+                    preference.cleared_at.is_(None),
+                    MessageTable.created_at > preference.cleared_at,
+                ),
+            )
         )
+        return stmt, partner
+
+    async def get_history(self, username: str, user_id: int) -> list[MessageTable]:
+        stmt, _ = self._visible_messages_stmt(username, user_id)
+        stmt = stmt.order_by(MessageTable.created_at.asc())
         result = await self.db.execute(stmt)
         return result.scalars().all()
 
     async def get_history_page(
         self,
         username: str,
+        user_id: int,
         *,
         before_id: int | None,
         limit: int,
         unread_only: bool = False,
     ) -> list[MessageTable]:
-        stmt = select(MessageTable).where(
-            or_(
-                MessageTable.sender == username,
-                MessageTable.receiver == username,
-            )
-        )
+        stmt, _ = self._visible_messages_stmt(username, user_id)
         if before_id is not None:
             stmt = stmt.where(MessageTable.id < before_id)
         if unread_only:
@@ -382,9 +425,10 @@ class MessageRepository:
         result = await self.db.execute(stmt)
         return list(reversed(result.scalars().all()))
 
-    async def get_unread_counts(self, username: str) -> dict[str, int]:
+    async def get_unread_counts(self, username: str, user_id: int) -> dict[str, int]:
+        stmt, _ = self._visible_messages_stmt(username, user_id)
         stmt = (
-            select(MessageTable.sender, func.count(MessageTable.id))
+            stmt.with_only_columns(MessageTable.sender, func.count(MessageTable.id))
             .where(
                 MessageTable.receiver == username,
                 MessageTable.status != "read",
@@ -394,23 +438,75 @@ class MessageRepository:
         result = await self.db.execute(stmt)
         return {sender: count for sender, count in result.all()}
 
-    async def get_chat_partners(self, username: str) -> list[str]:
-        partner = case(
-            (MessageTable.sender == username, MessageTable.receiver),
-            else_=MessageTable.sender,
-        )
-        stmt = (
-            select(partner.label("partner"))
-            .where(
-                or_(
-                    MessageTable.sender == username,
-                    MessageTable.receiver == username,
-                )
-            )
-            .distinct()
-        )
+    async def get_chat_partners(self, username: str, user_id: int) -> list[str]:
+        stmt, partner = self._visible_messages_stmt(username, user_id)
+        stmt = stmt.with_only_columns(partner.username.label("partner")).distinct()
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
+
+    async def hide_for_user(
+        self,
+        *,
+        user_id: int,
+        username: str,
+        message_id: int,
+    ) -> bool:
+        message = await self.db.get(MessageTable, message_id)
+        if message is None or username not in {message.sender, message.receiver}:
+            return False
+
+        existing_stmt = select(MessageVisibilityTable).where(
+            MessageVisibilityTable.user_id == user_id,
+            MessageVisibilityTable.message_id == message_id,
+        )
+        existing_result = await self.db.execute(existing_stmt)
+        if existing_result.scalars().first() is None:
+            self.db.add(MessageVisibilityTable(user_id=user_id, message_id=message_id))
+            try:
+                await self.db.commit()
+            except IntegrityError:
+                await self.db.rollback()
+        return True
+
+    async def clear_conversation_for_user(
+        self,
+        *,
+        user_id: int,
+        partner_id: int,
+    ) -> ChatPreferenceTable:
+        return await ChatPreferenceRepository(self.db).clear_for_user(
+            user_id=user_id,
+            partner_id=partner_id,
+        )
+
+    async def delete_conversation_for_both(
+        self,
+        first_username: str,
+        second_username: str,
+    ) -> None:
+        conversation_filter = or_(
+            and_(
+                MessageTable.sender == first_username,
+                MessageTable.receiver == second_username,
+            ),
+            and_(
+                MessageTable.sender == second_username,
+                MessageTable.receiver == first_username,
+            ),
+        )
+        attachment_filter = or_(
+            and_(
+                EncryptedAttachmentTable.sender == first_username,
+                EncryptedAttachmentTable.receiver == second_username,
+            ),
+            and_(
+                EncryptedAttachmentTable.sender == second_username,
+                EncryptedAttachmentTable.receiver == first_username,
+            ),
+        )
+        await self.db.execute(delete(EncryptedAttachmentTable).where(attachment_filter))
+        await self.db.execute(delete(MessageTable).where(conversation_filter))
+        await self.db.commit()
 
     async def mark_as_read(self, sender: str, receiver: str) -> datetime:
         read_at = datetime.now(UTC).replace(tzinfo=None)
@@ -549,6 +645,26 @@ class ChatPreferenceRepository:
         for field_name, value in update_data.model_dump(exclude_none=True).items():
             setattr(preference, field_name, value)
 
+        await self.db.commit()
+        await self.db.refresh(preference)
+        return preference
+
+    async def clear_for_user(
+        self,
+        *,
+        user_id: int,
+        partner_id: int,
+    ) -> ChatPreferenceTable:
+        preference = await self.get_for_pair(user_id, partner_id)
+        if preference is None:
+            preference = ChatPreferenceTable(
+                user_id=user_id,
+                partner_id=partner_id,
+            )
+            self.db.add(preference)
+
+        preference.cleared_at = datetime.now(UTC).replace(tzinfo=None)
+        preference.is_archived = False
         await self.db.commit()
         await self.db.refresh(preference)
         return preference

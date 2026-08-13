@@ -29,12 +29,17 @@ export default function TopBar({
   onTogglePin,
   onToggleMute,
   onToggleArchive,
+  onClearChat,
+  onDeleteChatForBoth,
+  chatDeleting = false,
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const visibleName = displayName || username || 'Собеседник';
 
   const runMenuAction = (action) => {
     setMoreOpen(false);
+    setDeleteConfirmOpen(false);
     action();
   };
 
@@ -102,6 +107,35 @@ export default function TopBar({
 
           {moreOpen && (
             <div className="topbar__menu" role="menu">
+              {deleteConfirmOpen ? (
+                <div className="topbar__delete-confirm" role="alertdialog">
+                  <strong>Удалить диалог?</strong>
+                  <p>Удаление у обоих нельзя отменить.</p>
+                  <button
+                    type="button"
+                    disabled={chatDeleting}
+                    onClick={() => runMenuAction(onClearChat)}
+                  >
+                    Только у меня
+                  </button>
+                  <button
+                    className="is-danger"
+                    type="button"
+                    disabled={chatDeleting}
+                    onClick={() => runMenuAction(onDeleteChatForBoth)}
+                  >
+                    {chatDeleting ? 'Удаляем…' : 'У обоих'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={chatDeleting}
+                    onClick={() => setDeleteConfirmOpen(false)}
+                  >
+                    Отмена
+                  </button>
+                </div>
+              ) : (
+                <>
               <button
                 type="button"
                 role="menuitem"
@@ -150,6 +184,17 @@ export default function TopBar({
                   : <Archive size={17} />}
                 {chatPreference.archived ? 'Вернуть из архива' : 'В архив'}
               </button>
+              <div className="topbar__menu-divider" role="separator" />
+              <button
+                className="is-danger"
+                type="button"
+                role="menuitem"
+                onClick={() => setDeleteConfirmOpen(true)}
+              >
+                Удалить диалог
+              </button>
+                </>
+              )}
             </div>
           )}
         </div>

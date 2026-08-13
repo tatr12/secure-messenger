@@ -14,4 +14,8 @@ test('development proxy forwards authenticated attachment and contact requests',
     config.server.proxy['/contacts'],
     'http://127.0.0.1:8000',
   );
+  assert.equal(
+    config.server.proxy['/messages'],
+    'http://127.0.0.1:8000',
+  );
 });

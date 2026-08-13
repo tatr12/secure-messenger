@@ -152,6 +152,7 @@ export default function ChatPage({ messenger }) {
             displayName: messenger.displayName,
             email: messenger.email,
             bio: messenger.bio,
+            avatarUrl: messenger.avatarUrl,
           }}
           sessions={messenger.sessions}
           sessionsLoading={messenger.sessionsLoading}
@@ -160,6 +161,7 @@ export default function ChatPage({ messenger }) {
           onRevokeSession={messenger.revokeDeviceSession}
           onRevokeOtherSessions={messenger.revokeOtherDeviceSessions}
           onSaveProfile={messenger.changeProfileData}
+          onChangeAvatar={messenger.changeAvatar}
           e2eeKey={messenger.e2eeKey}
           onRotateE2EEKey={messenger.rotateE2EEKey}
         />
@@ -232,6 +234,7 @@ export default function ChatPage({ messenger }) {
           onAddContact={messenger.addContact}
           onRemoveContact={messenger.removeContact}
           onStartChat={openChatFromContacts}
+          onOpenProfile={messenger.inspectPartnerProfile}
         />
       ) : (
         <>
@@ -240,15 +243,18 @@ export default function ChatPage({ messenger }) {
             userCache={messenger.userCache}
             activeChatUser={messenger.activeChatUser}
             setActiveChatUser={messenger.setActiveChatUser}
-            searchQuery={messenger.searchQuery}
-            setSearchQuery={messenger.setSearchQuery}
-            searchResults={messenger.searchResults}
-            tryStartChat={messenger.tryStartChat}
             messages={messenger.allMessages}
             username={messenger.username}
             unreadCounts={messenger.unreadCounts}
             historyPartners={messenger.historyPartners}
             chatPreferences={messenger.chatPreferences}
+            contacts={messenger.contacts}
+            onOpenContacts={() => {
+              messenger.setSearchQuery('');
+              messenger.loadContacts();
+              setActiveSection('contacts');
+            }}
+            onOpenProfile={messenger.inspectPartnerProfile}
           />
 
           {messenger.activeChatUser ? (
@@ -298,11 +304,18 @@ export default function ChatPage({ messenger }) {
                 )
               )}
               onDeleteMessage={(messageId) => (
-                messenger.deleteMessage(
+                messenger.deleteMessageForEveryone(
                   messenger.activeChatUser,
                   messageId,
                 )
               )}
+              onDeleteMessageForSelf={(messageId) => (
+                messenger.deleteMessageForSelf(
+                  messenger.activeChatUser,
+                  messageId,
+                )
+              )}
+              onForwardMessage={messenger.forwardMessage}
               onToggleReaction={(messageId, emoji) => (
                 messenger.toggleMessageReaction(
                   messenger.activeChatUser,
@@ -340,6 +353,21 @@ export default function ChatPage({ messenger }) {
                   archived: !preference.archived,
                 });
               }}
+              onClearChat={() => messenger.clearChatForSelf(
+                messenger.activeChatUser,
+              )}
+              onDeleteChatForBoth={() => messenger.deleteChatForBoth(
+                messenger.activeChatUser,
+              )}
+              chatDeleting={Boolean(
+                messenger.conversationActions[
+                  `chat:${messenger.activeChatUser}`
+                ],
+              )}
+              chatPartners={messenger.chatPartners}
+              contacts={messenger.contacts}
+              userCache={messenger.userCache}
+              messageActions={messenger.conversationActions}
               contactKeyWarning={
                 messenger.contactKeyWarnings[messenger.activeChatUser] || null
               }

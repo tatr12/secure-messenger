@@ -23,6 +23,7 @@ from app.schemas import (
     RotateE2EEKeySchema,
     SessionResponseSchema,
     UpdateKeyEnvelopeSchema,
+    UpdateAvatarSchema,
     UpdateProfileSchema,
 )
 from app.security import verify_password
@@ -622,13 +623,46 @@ async def update_profile(
     }
 
 
+@router.post("/user/avatar")
+async def update_avatar(
+    data: UpdateAvatarSchema,
+    response: Response,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Persist a validated, size-limited public avatar data URL."""
+    updated_user = await UserRepository(db).update_user_avatar(
+        current_user.username,
+        data.avatar_data_url,
+    )
+    if not updated_user:
+        raise HTTPException(status_code=404, detail="User not found")
+    response.headers["Cache-Control"] = "no-store"
+    return {"avatar_url": updated_user.avatar_url}
+
+
+@router.delete("/user/avatar", status_code=204)
+async def delete_avatar(
+    response: Response,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    updated_user = await UserRepository(db).update_user_avatar(
+        current_user.username,
+        None,
+    )
+    if not updated_user:
+        raise HTTPException(status_code=404, detail="User not found")
+    response.headers["Cache-Control"] = "no-store"
+
+
 @router.get("/history")
 async def get_history(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     repo = MessageRepository(db)
-    messages = await repo.get_history(current_user.username)
+    messages = await repo.get_history(current_user.username, current_user.id)
     return [serialize_message(message) for message in messages]
 
 
@@ -643,6 +677,7 @@ async def get_history_page(
     repo = MessageRepository(db)
     messages = await repo.get_history_page(
         current_user.username,
+        current_user.id,
         before_id=before_id,
         limit=limit + 1,
         unread_only=unread_only,
@@ -654,8 +689,14 @@ async def get_history_page(
     return {
         "messages": [serialize_message(message) for message in messages],
         "next_before_id": messages[0].id if has_more and messages else None,
-        "unread_counts": await repo.get_unread_counts(current_user.username),
-        "chat_partners": await repo.get_chat_partners(current_user.username),
+        "unread_counts": await repo.get_unread_counts(
+            current_user.username,
+            current_user.id,
+        ),
+        "chat_partners": await repo.get_chat_partners(
+            current_user.username,
+            current_user.id,
+        ),
     }
 
 

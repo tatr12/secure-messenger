@@ -90,6 +90,21 @@ test('attachment secrets and filename stay inside the message envelope', () => {
   assert.equal(message.attachment.id, attachmentMetadata().id);
 });
 
+test('forwarded state is encrypted with the message and materializes locally', () => {
+  const event = parse(
+    createMessageEnvelope({
+      eventId: 'forwarded-1',
+      text: 'Пересланный текст',
+      forwarded: true,
+    }),
+    { clientId: 'forwarded-1' },
+  );
+  const [message] = materializeMessageEvents([event], 'alice');
+
+  assert.equal(event.forwarded, true);
+  assert.equal(message.forwarded, true);
+});
+
 test('authorized edits and deletes materialize without exposing server metadata', () => {
   const base = parse(
     createMessageEnvelope({ eventId: 'message-1', text: 'Первый текст' }),

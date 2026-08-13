@@ -106,6 +106,37 @@ class UpdateProfileSchema(BaseModel):
         return clean_value
 
 
+class UpdateAvatarSchema(BaseModel):
+    """A small public raster avatar stored without external URL fetching."""
+
+    avatar_data_url: str = Field(min_length=32, max_length=750_000)
+
+    @field_validator("avatar_data_url")
+    @classmethod
+    def validate_avatar_data_url(cls, value: str) -> str:
+        prefix, separator, payload = value.partition(",")
+        media_type = prefix.removeprefix("data:").removesuffix(";base64")
+        if (
+            not separator
+            or prefix != f"data:{media_type};base64"
+            or media_type not in {"image/jpeg", "image/png", "image/webp"}
+        ):
+            raise ValueError("avatar must be a JPEG, PNG, or WebP data URL")
+
+        image = _decode_base64(payload, "avatar_data_url")
+        if not 16 <= len(image) <= 512 * 1024:
+            raise ValueError("avatar must contain between 16 bytes and 512 KB")
+        if media_type == "image/jpeg" and not image.startswith(b"\xff\xd8\xff"):
+            raise ValueError("avatar JPEG signature is invalid")
+        if media_type == "image/png" and not image.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("avatar PNG signature is invalid")
+        if media_type == "image/webp" and not (
+            image.startswith(b"RIFF") and image[8:12] == b"WEBP"
+        ):
+            raise ValueError("avatar WebP signature is invalid")
+        return value
+
+
 class PublicUserSchema(BaseModel):
     id: int
     username: str
@@ -188,6 +219,7 @@ class ChatPreferenceResponseSchema(BaseModel):
     is_pinned: bool
     is_muted: bool
     is_archived: bool
+    cleared_at: datetime | None
     updated_at: datetime
 
 

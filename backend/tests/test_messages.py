@@ -214,6 +214,7 @@ def test_unread_history_query_filters_incoming_non_read_rows():
     asyncio.run(
         MessageRepository(database).get_history_page(
             "alice",
+            7,
             before_id=None,
             limit=50,
             unread_only=True,
@@ -234,23 +235,27 @@ def test_paginated_history_returns_cursor_and_chat_metadata(monkeypatch):
         async def get_history_page(
             self,
             username,
+            user_id,
             *,
             before_id,
             limit,
             unread_only,
         ):
             assert username == "alice"
+            assert user_id == 7
             assert before_id is None
             assert limit == 3
             assert unread_only is False
             return [make_message(1), make_message(2), make_message(3)]
 
-        async def get_unread_counts(self, username):
+        async def get_unread_counts(self, username, user_id):
             assert username == "alice"
+            assert user_id == 7
             return {"bob": 4}
 
-        async def get_chat_partners(self, username):
+        async def get_chat_partners(self, username, user_id):
             assert username == "alice"
+            assert user_id == 7
             return ["bob"]
 
     monkeypatch.setattr(auth, "MessageRepository", FakeMessageRepository)
@@ -260,7 +265,7 @@ def test_paginated_history_returns_cursor_and_chat_metadata(monkeypatch):
             before_id=None,
             limit=2,
             unread_only=False,
-            current_user=SimpleNamespace(username="alice"),
+            current_user=SimpleNamespace(id=7, username="alice"),
             db=object(),
         )
     )
@@ -284,13 +289,14 @@ def test_paginated_history_can_filter_unread_rows(monkeypatch):
             before_id=10,
             limit=50,
             unread_only=True,
-            current_user=SimpleNamespace(username="alice"),
+            current_user=SimpleNamespace(id=7, username="alice"),
             db=object(),
         )
     )
 
     repository.get_history_page.assert_awaited_once_with(
         "alice",
+        7,
         before_id=10,
         limit=51,
         unread_only=True,

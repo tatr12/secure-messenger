@@ -209,6 +209,19 @@
   font-weight: 650;
 }
 
+.chat-list__profile-target {
+  cursor: pointer;
+}
+
+.chat-list__profile-target:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.chat-list__topline .chat-list__profile-target:hover {
+  text-decoration: underline;
+}
+
 .chat-list__online {
   position: absolute;
   right: 0;

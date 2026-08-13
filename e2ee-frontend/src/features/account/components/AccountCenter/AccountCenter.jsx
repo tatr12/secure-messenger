@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
   MonitorSmartphone,
   Pencil,
   Settings,
   ShieldCheck,
+  Upload,
   UserRound,
   X,
 } from 'lucide-react';
@@ -13,6 +14,7 @@ import {
   formatPublicKeyFingerprint,
   getPublicKeyFingerprint,
 } from '../../../../crypto';
+import { isSafeAvatarDataUrl } from '../../../../avatarImage';
 
 import './AccountCenter.css';
 
@@ -85,6 +87,7 @@ export default function AccountCenter({
   onRevokeSession,
   onRevokeOtherSessions,
   onSaveProfile,
+  onChangeAvatar,
   e2eeKey = null,
   onRotateE2EEKey,
 }) {
@@ -92,6 +95,7 @@ export default function AccountCenter({
   const [draftName, setDraftName] = useState(profile.displayName || '');
   const [draftBio, setDraftBio] = useState(profile.bio || '');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
   const [revokingSessionId, setRevokingSessionId] = useState(null);
   const [confirmRevokeOthers, setConfirmRevokeOthers] = useState(false);
   const [revokingOthers, setRevokingOthers] = useState(false);
@@ -99,6 +103,7 @@ export default function AccountCenter({
   const [rotationPassword, setRotationPassword] = useState('');
   const [confirmRotation, setConfirmRotation] = useState(false);
   const [rotatingKey, setRotatingKey] = useState(false);
+  const avatarInputRef = useRef(null);
   const details = viewDetails[activeView];
   const hasOtherSessions = sessions.some((session) => !session.current);
 
@@ -147,6 +152,20 @@ export default function AccountCenter({
       setSavingProfile(false);
     }
   };
+
+  const handleAvatarChange = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || savingAvatar || !onChangeAvatar) return;
+    setSavingAvatar(true);
+    try {
+      await onChangeAvatar(file);
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
+
+  const hasAvatar = isSafeAvatarDataUrl(profile.avatarUrl);
 
   const handleSessionRevoke = async (sessionId) => {
     if (revokingSessionId) return;
@@ -255,7 +274,11 @@ export default function AccountCenter({
             <div className="account-profile">
               <div className="account-profile__hero">
                 <div className="account-profile__avatar">
-                  {profile.displayName?.[0] || profile.username?.[0] || 'V'}
+                  {hasAvatar ? (
+                    <img src={profile.avatarUrl} alt="Ваш аватар" />
+                  ) : (
+                    profile.displayName?.[0] || profile.username?.[0] || 'V'
+                  )}
                 </div>
                 <div>
                   <h3>{profile.displayName || profile.username}</h3>
@@ -298,6 +321,36 @@ export default function AccountCenter({
                   <div>
                     <h3>Публичный профиль</h3>
                     <p>Эти данные видят ваши собеседники</p>
+                  </div>
+                </div>
+
+                <div className="account-settings__avatar-control">
+                  <div className="account-settings__avatar-preview">
+                    {hasAvatar ? (
+                      <img src={profile.avatarUrl} alt="Ваш аватар" />
+                    ) : (
+                      profile.displayName?.[0] || profile.username?.[0] || 'V'
+                    )}
+                  </div>
+                  <div>
+                    <strong>Фото профиля</strong>
+                    <p>Выберите изображение из галереи. Оно будет уменьшено перед загрузкой.</p>
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      hidden
+                      onChange={handleAvatarChange}
+                    />
+                    <button
+                      className="account-settings__avatar-button"
+                      type="button"
+                      disabled={savingAvatar}
+                      onClick={() => avatarInputRef.current?.click()}
+                    >
+                      <Upload size={15} />
+                      {savingAvatar ? 'Сохраняем…' : 'Выбрать фото'}
+                    </button>
                   </div>
                 </div>
 

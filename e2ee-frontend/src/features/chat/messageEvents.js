@@ -22,6 +22,7 @@ export function createMessageEnvelope({
   text,
   replyTo = null,
   attachment = null,
+  forwarded = false,
 }) {
   const normalizedAttachment = attachment
     ? normalizeAttachmentMetadata(attachment)
@@ -34,6 +35,7 @@ export function createMessageEnvelope({
     text: String(text ?? ''),
     reply_to: replyTo || null,
     attachment: normalizedAttachment,
+    forwarded: forwarded === true,
   });
 }
 
@@ -137,6 +139,7 @@ export function parseMessageEvent(plaintext, transport = {}) {
         : text,
       replyToId: envelope.reply_to || null,
       attachment,
+      forwarded: envelope.forwarded === true,
       legacy: false,
     };
   }
@@ -210,6 +213,7 @@ export function materializeMessageEvents(events, currentUsername) {
         type: event.attachment ? 'attachment' : 'text',
         text: event.text,
         attachment: event.attachment ?? null,
+        forwarded: event.forwarded === true,
         createdAt: event.createdAt,
         updatedAt: event.createdAt,
         deliveredAt: event.deliveredAt,

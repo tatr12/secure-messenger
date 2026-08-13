@@ -15,6 +15,7 @@ def make_preference(**overrides):
         "is_pinned": True,
         "is_muted": False,
         "is_archived": False,
+        "cleared_at": None,
         "updated_at": datetime(2026, 7, 31, 12, 0, tzinfo=UTC),
     }
     values.update(overrides)
@@ -52,6 +53,7 @@ def test_list_chat_preferences_is_scoped_to_current_user(monkeypatch):
             "is_pinned": True,
             "is_muted": False,
             "is_archived": False,
+            "cleared_at": None,
             "updated_at": preference.updated_at,
         }
     ]
@@ -98,6 +100,7 @@ def test_update_chat_preference_resolves_partner_and_persists(monkeypatch):
 
     assert payload["partner"] == partner.username
     assert payload["is_muted"] is True
+    assert payload["cleared_at"] is None
 
 
 def test_chat_preference_rejects_empty_update():

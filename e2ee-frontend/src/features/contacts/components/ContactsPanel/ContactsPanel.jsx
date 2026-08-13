@@ -17,6 +17,7 @@ export default function ContactsPanel({
   onAddContact,
   onRemoveContact,
   onStartChat,
+  onOpenProfile,
 }) {
   const [removalCandidate, setRemovalCandidate] = useState(null);
   const contactUsernames = useMemo(
@@ -74,14 +75,21 @@ export default function ContactsPanel({
                 const alreadySaved = contactUsernames.has(user.username);
                 return (
                   <article className="contacts-panel__row" key={user.username}>
-                    <div className="contacts-panel__avatar">
-                      {contactName(user)[0]?.toUpperCase() || 'V'}
-                      {user.is_online && <span aria-label="В сети" />}
-                    </div>
-                    <div className="contacts-panel__identity">
-                      <strong>{contactName(user)}</strong>
-                      <span>@{user.username}</span>
-                    </div>
+                    <button
+                      className="contacts-panel__profile-target"
+                      type="button"
+                      title={`Открыть профиль @${user.username}`}
+                      onClick={() => onOpenProfile?.(user.username)}
+                    >
+                      <span className="contacts-panel__avatar">
+                        {contactName(user)[0]?.toUpperCase() || 'V'}
+                        {user.is_online && <span aria-label="В сети" />}
+                      </span>
+                      <span className="contacts-panel__identity">
+                        <strong>{contactName(user)}</strong>
+                        <span>@{user.username}</span>
+                      </span>
+                    </button>
                     <div className="contacts-panel__row-actions">
                       <button
                         className="contacts-panel__message"
@@ -134,15 +142,22 @@ export default function ContactsPanel({
               const action = contactActions[contact.username];
               return (
                 <article className="contacts-panel__row" key={contact.username}>
-                  <div className="contacts-panel__avatar">
-                    {contactName(contact)[0]?.toUpperCase() || 'V'}
-                    {contact.is_online && <span aria-label="В сети" />}
-                  </div>
-                  <div className="contacts-panel__identity">
-                    <strong>{contactName(contact)}</strong>
-                    <span>@{contact.username}</span>
-                    {contact.bio && <small>{contact.bio}</small>}
-                  </div>
+                  <button
+                    className="contacts-panel__profile-target"
+                    type="button"
+                    title={`Открыть профиль @${contact.username}`}
+                    onClick={() => onOpenProfile?.(contact.username)}
+                  >
+                    <span className="contacts-panel__avatar">
+                      {contactName(contact)[0]?.toUpperCase() || 'V'}
+                      {contact.is_online && <span aria-label="В сети" />}
+                    </span>
+                    <span className="contacts-panel__identity">
+                      <strong>{contactName(contact)}</strong>
+                      <span>@{contact.username}</span>
+                      {contact.bio && <small>{contact.bio}</small>}
+                    </span>
+                  </button>
                   <div className="contacts-panel__row-actions">
                     <button
                       className="contacts-panel__message"

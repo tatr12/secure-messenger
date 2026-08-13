@@ -5,9 +5,8 @@ import {
   CheckCheck,
   Clock3,
   Download,
-  Eye,
   File,
-  Image,
+  Forward,
   LoaderCircle,
   MoreHorizontal,
   Pencil,
@@ -76,9 +75,12 @@ export default function MessageCard({
   onReply,
   onEdit,
   onDelete,
+  onDeleteForSelf,
+  onForward,
   onToggleReaction,
   onDownloadAttachment,
   onPreviewAttachment,
+  messageDeleting = false,
   interactionDisabled = false,
 }) {
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -104,6 +106,7 @@ export default function MessageCard({
     !deleted &&
     !['sending', 'error'].includes(status)
   );
+  const canDeleteForSelf = Number.isInteger(message?.serverId);
 
   const releaseAttachmentPreview = () => {
     revokeObjectUrl(dialogPreviewUrlRef);
@@ -199,7 +202,7 @@ export default function MessageCard({
   };
 
   return (
-    <article className={`message-card ${isMine ? 'is-mine' : ''} ${status === 'error' ? 'has-error' : ''}`}>
+    <article className={`message-card ${isMine ? 'is-mine' : ''} ${deleted ? 'is-deleted' : ''} ${status === 'error' ? 'has-error' : ''}`}>
       {replyTo && (
         <div className="message-card__reply">
           <strong>
@@ -219,6 +222,12 @@ export default function MessageCard({
         <p className="message-card__deleted">Сообщение удалено</p>
       ) : (
         <>
+          {message.forwarded && (
+            <p className="message-card__forwarded">
+              <Forward size={13} />
+              Переслано
+            </p>
+          )}
           {attachment && (
             <div
               ref={isImageAttachment ? attachmentElementRef : null}
@@ -226,60 +235,71 @@ export default function MessageCard({
                 inlineImageUrl ? 'has-image-preview' : ''
               }`}
             >
-              {inlineImageUrl && (
-                <button
-                  className="message-card__image-preview"
-                  type="button"
-                  aria-label={`Открыть ${attachment.name}`}
-                  title="Открыть изображение"
-                  onClick={openAttachmentPreview}
-                >
-                  <img
-                    src={inlineImageUrl}
-                    alt={`Расшифрованное изображение: ${attachment.name}`}
-                  />
-                  <span>
-                    <Eye size={19} />
-                  </span>
-                </button>
-              )}
-              <div className="message-card__attachment-details">
-                <span className="message-card__attachment-icon">
-                  {isImageAttachment ? <Image size={21} /> : <File size={21} />}
-                </span>
-                <span className="message-card__attachment-info">
-                  <strong>{attachment.name}</strong>
-                  <small>
-                    {formatAttachmentSize(attachment.size)} · E2EE
-                  </small>
-                </span>
-                <span className="message-card__attachment-actions">
-                  {isImageAttachment && !inlineImageUrl && (
+              {isImageAttachment ? (
+                <>
+                  {inlineImageUrl ? (
                     <button
+                      className="message-card__image-preview"
                       type="button"
                       aria-label={`Открыть ${attachment.name}`}
-                      title="Расшифровать и открыть"
-                      disabled={attachmentProcessing}
+                      title="Открыть изображение"
                       onClick={openAttachmentPreview}
+                    >
+                      <img
+                        src={inlineImageUrl}
+                        alt={`Расшифрованное изображение: ${attachment.name}`}
+                      />
+                    </button>
+                  ) : (
+                    <div className="message-card__image-loading" aria-live="polite">
+                      {attachmentProcessing
+                        ? <LoaderCircle className="is-spinning" size={20} />
+                        : 'Загружаем защищённое фото…'}
+                    </div>
+                  )}
+                  {actionsAvailable && (
+                    <div className="message-card__image-actions">
+                      <button
+                        className="message-card__image-actions-trigger"
+                        type="button"
+                        aria-label="Действия с фотографией"
+                        aria-expanded={actionsOpen}
+                        onClick={() => {
+                          setDeleteConfirm(false);
+                          setActionsOpen((current) => !current);
+                        }}
+                      >
+                        <MoreHorizontal size={18} />
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="message-card__attachment-details">
+                  <span className="message-card__attachment-icon">
+                    <File size={21} />
+                  </span>
+                  <span className="message-card__attachment-info">
+                    <strong>{attachment.name}</strong>
+                    <small>
+                      {formatAttachmentSize(attachment.size)} · E2EE
+                    </small>
+                  </span>
+                  <span className="message-card__attachment-actions">
+                    <button
+                      type="button"
+                      aria-label={`Скачать ${attachment.name}`}
+                      title="Расшифровать и скачать"
+                      disabled={attachmentProcessing}
+                      onClick={() => onDownloadAttachment?.(attachment)}
                     >
                       {attachmentProcessing
                         ? <LoaderCircle className="is-spinning" size={18} />
-                        : <Eye size={18} />}
+                        : <Download size={18} />}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    aria-label={`Скачать ${attachment.name}`}
-                    title="Расшифровать и скачать"
-                    disabled={attachmentProcessing}
-                    onClick={() => onDownloadAttachment?.(attachment)}
-                  >
-                    {attachmentProcessing
-                      ? <LoaderCircle className="is-spinning" size={18} />
-                      : <Download size={18} />}
-                  </button>
-                </span>
-              </div>
+                  </span>
+                </div>
+              )}
             </div>
           )}
           {text && (
@@ -336,35 +356,52 @@ export default function MessageCard({
         )}
 
         {actionsAvailable && (
-          <div className="message-card__actions">
-            <button
-              className="message-card__actions-trigger"
-              type="button"
-              aria-label="Действия с сообщением"
-              aria-expanded={actionsOpen}
-              onClick={() => {
-                setDeleteConfirm(false);
-                setActionsOpen((current) => !current);
-              }}
-            >
-              <MoreHorizontal size={16} />
-            </button>
+          <div className={`message-card__actions ${
+            isImageAttachment ? 'is-image-actions' : ''
+          }`}>
+            {!isImageAttachment && (
+              <button
+                className="message-card__actions-trigger"
+                type="button"
+                aria-label="Действия с сообщением"
+                aria-expanded={actionsOpen}
+                onClick={() => {
+                  setDeleteConfirm(false);
+                  setActionsOpen((current) => !current);
+                }}
+              >
+                <MoreHorizontal size={16} />
+              </button>
+            )}
 
             {actionsOpen && (
               <div className="message-card__menu" role="menu">
                 {deleteConfirm ? (
                   <div className="message-card__delete-confirm">
-                    <strong>Удалить сообщение для всех?</strong>
+                    <strong>Удалить сообщение?</strong>
                     <div>
+                      {canDeleteForSelf && (
+                        <button
+                          type="button"
+                          disabled={messageDeleting}
+                          onClick={() => runAction(onDeleteForSelf)}
+                        >
+                          Только у меня
+                        </button>
+                      )}
+                      {isMine && (
+                        <button
+                          className="is-danger"
+                          type="button"
+                          disabled={messageDeleting}
+                          onClick={() => runAction(onDelete)}
+                        >
+                          У всех
+                        </button>
+                      )}
                       <button
-                        className="is-danger"
                         type="button"
-                        onClick={() => runAction(onDelete)}
-                      >
-                        Удалить
-                      </button>
-                      <button
-                        type="button"
+                        disabled={messageDeleting}
                         onClick={() => setDeleteConfirm(false)}
                       >
                         Отмена
@@ -399,6 +436,27 @@ export default function MessageCard({
                       <Reply size={15} />
                       Ответить
                     </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => runAction(onForward)}
+                    >
+                      <Forward size={15} />
+                      Переслать
+                    </button>
+                    {isImageAttachment && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={attachmentProcessing}
+                        onClick={() => runAction(() => (
+                          onDownloadAttachment?.(attachment)
+                        ))}
+                      >
+                        <Download size={15} />
+                        Сохранить фото
+                      </button>
+                    )}
                     {isMine && (
                       <button
                         type="button"
@@ -409,7 +467,7 @@ export default function MessageCard({
                         Редактировать
                       </button>
                     )}
-                    {isMine && (
+                    {(isMine || canDeleteForSelf) && (
                       <button
                         className="is-danger"
                         type="button"

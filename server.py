@@ -10,7 +10,14 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from app.config import settings
 from app.database import engine, Base, redis_mgr
 from app.services import socket_manager
-from app.routers import attachments, auth, chat_preferences, contacts, websocket
+from app.routers import (
+    attachments,
+    auth,
+    chat_preferences,
+    contacts,
+    messages,
+    websocket,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +87,7 @@ app.include_router(auth.router)
 app.include_router(attachments.router)
 app.include_router(chat_preferences.router)
 app.include_router(contacts.router)
+app.include_router(messages.router)
 app.include_router(websocket.router)
 
 if __name__ == "__main__":

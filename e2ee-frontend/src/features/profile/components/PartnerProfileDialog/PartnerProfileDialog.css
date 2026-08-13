@@ -55,6 +55,12 @@
   text-transform: uppercase;
 }
 
+.partner-profile__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .partner-profile__avatar span {
   position: absolute;
   right: -2px;

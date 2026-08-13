@@ -146,6 +146,13 @@
   text-transform: uppercase;
 }
 
+.account-profile__avatar img,
+.account-settings__avatar-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .account-profile__hero h3 {
   margin: 0 0 5px;
   font-size: 21px;
@@ -267,6 +274,77 @@
   color: #85868d;
   font-size: 12px;
   font-weight: 400;
+}
+
+.account-settings__avatar-control {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px;
+  border: 1px solid #303138;
+  border-radius: 16px;
+  background: #15161a;
+}
+
+.account-settings__avatar-preview {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid #3a3b42;
+  border-radius: 18px;
+  background: #292b31;
+  color: #f3f3f5;
+  font-size: 21px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.account-settings__avatar-control > div:last-child {
+  min-width: 0;
+}
+
+.account-settings__avatar-control strong,
+.account-settings__avatar-control p {
+  display: block;
+}
+
+.account-settings__avatar-control strong {
+  color: #eeeeef;
+  font-size: 13px;
+}
+
+.account-settings__avatar-control p {
+  margin: 4px 0 9px;
+  color: #85868d;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.account-settings__avatar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 7px 10px;
+  border: 1px solid #42434c;
+  border-radius: 9px;
+  background: #282930;
+  color: #efeff1;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.account-settings__avatar-button:hover:not(:disabled) {
+  background: #33343c;
+}
+
+.account-settings__avatar-button:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 
 .account-settings label {

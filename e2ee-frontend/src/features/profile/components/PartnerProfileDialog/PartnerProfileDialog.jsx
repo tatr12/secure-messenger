@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 
 import { formatPublicKeyFingerprint } from '../../../../crypto';
+import { isSafeAvatarDataUrl } from '../../../../avatarImage';
 
 import './PartnerProfileDialog.css';
 
@@ -74,7 +75,14 @@ export default function PartnerProfileDialog({
         </button>
 
         <div className="partner-profile__avatar">
-          {profile.display_name?.[0] || profile.username?.[0] || 'V'}
+          {isSafeAvatarDataUrl(profile.avatar_url) ? (
+            <img
+              src={profile.avatar_url}
+              alt={`Аватар @${profile.username}`}
+            />
+          ) : (
+            profile.display_name?.[0] || profile.username?.[0] || 'V'
+          )}
           <span className={profile.is_online ? 'is-online' : ''} />
         </div>
 
