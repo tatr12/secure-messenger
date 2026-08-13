@@ -1,6 +1,7 @@
 -r base.txt
 
 pytest
+httpx2==2.10.0
 ruff==0.15.18
 black==25.1.0
 pwdlib
