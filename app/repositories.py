@@ -5,12 +5,14 @@ from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.e2ee_keys import get_public_key_fingerprint
 from app.key_envelopes import serialize_key_envelope_v2
 from app.models import (
     AuthSessionTable,
     ChatPreferenceTable,
     EncryptedAttachmentTable,
     MessageTable,
+    UserE2EEKeyTable,
     UserTable,
 )
 from app.schemas import KeyEnvelopeV2Schema, RegisterSchema, UpdateChatPreferenceSchema
@@ -66,6 +68,18 @@ class UserRepository:
             password_hash=hash_password(data.password),
         )
         self.db.add(new_user)
+        await self.db.flush()
+
+        active_key = UserE2EEKeyTable(
+            user_id=new_user.id,
+            public_key=new_user.public_key,
+            fingerprint=get_public_key_fingerprint(new_user.public_key),
+            encrypted_private_key=encrypted_private_key,
+            private_key_iv=private_key_iv,
+        )
+        self.db.add(active_key)
+        await self.db.flush()
+        new_user.active_e2ee_key_id = active_key.id
         await self.db.commit()
         await self.db.refresh(new_user)
         return new_user
@@ -83,11 +97,31 @@ class UserRepository:
         envelope: KeyEnvelopeV2Schema,
     ) -> UserTable:
         encrypted_private_key, private_key_iv = serialize_key_envelope_v2(envelope)
+        active_key = await self.get_active_e2ee_key(user)
+        if active_key is None:
+            raise RuntimeError("Active E2EE key record is missing")
+
         user.encrypted_private_key = encrypted_private_key
         user.private_key_iv = private_key_iv
+        active_key.encrypted_private_key = encrypted_private_key
+        active_key.private_key_iv = private_key_iv
         await self.db.commit()
         await self.db.refresh(user)
         return user
+
+    async def get_active_e2ee_key(
+        self,
+        user: UserTable,
+    ) -> UserE2EEKeyTable | None:
+        if not user.active_e2ee_key_id:
+            return None
+
+        stmt = select(UserE2EEKeyTable).where(
+            UserE2EEKeyTable.id == user.active_e2ee_key_id,
+            UserE2EEKeyTable.user_id == user.id,
+        )
+        result = await self.db.execute(stmt)
+        return result.scalars().first()
 
     async def search_users(self, query: str, exclude: str) -> list[UserTable]:
         q_filter = f"%{query.lower()}%"

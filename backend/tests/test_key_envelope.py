@@ -1,6 +1,8 @@
 import asyncio
 import base64
+import hashlib
 import inspect
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -8,12 +10,14 @@ from fastapi import HTTPException, Response
 from pydantic import ValidationError
 
 from app.dependencies import get_current_auth, get_current_user
+from app.e2ee_keys import get_public_key_fingerprint
 from app.key_envelopes import (
     KEY_ENVELOPE_V2_IV_SENTINEL,
     KEY_ENVELOPE_V2_PREFIX,
     deserialize_key_envelope,
     serialize_key_envelope_v2,
 )
+from app.models import UserE2EEKeyTable, UserTable
 from app.repositories import UserRepository
 from app.routers import auth
 from app.schemas import KeyEnvelopeV2Schema, RegisterSchema, UpdateKeyEnvelopeSchema
@@ -157,19 +161,34 @@ def test_registration_accepts_v2_or_complete_legacy_envelope():
         RegisterSchema(**common, key_envelope=weak_envelope)
 
 
-def test_repository_stores_v2_without_a_database_migration(monkeypatch):
+def test_repository_stores_v2_in_the_active_key_registry(monkeypatch):
     registration = RegisterSchema(
         username="alice",
         display_name="Alice",
         email="alice@example.com",
         password="valid-password",
-        public_key={"kty": "EC"},
+        public_key={
+            "kty": "EC",
+            "crv": "P-256",
+            "x": "alice-public-x",
+            "y": "alice-public-y",
+        },
         key_envelope=make_v2_envelope(),
     )
 
     class FakeDatabase:
-        def add(self, user):
-            self.user = user
+        def __init__(self):
+            self.added = []
+
+        def add(self, value):
+            self.added.append(value)
+
+        async def flush(self):
+            value = self.added[-1]
+            if isinstance(value, UserTable):
+                value.id = 1
+            elif isinstance(value, UserE2EEKeyTable):
+                value.id = "key-1"
 
         async def commit(self):
             pass
@@ -181,10 +200,82 @@ def test_repository_stores_v2_without_a_database_migration(monkeypatch):
     monkeypatch.setattr("app.repositories.hash_password", lambda _password: "hash")
 
     user = asyncio.run(UserRepository(database).create_user(registration))
+    active_key = database.added[1]
 
+    assert database.added[0] is user
+    assert isinstance(active_key, UserE2EEKeyTable)
+    assert user.active_e2ee_key_id == "key-1"
+    assert active_key.user_id == user.id
+    assert active_key.public_key == user.public_key
+    assert active_key.fingerprint == get_public_key_fingerprint(user.public_key)
     assert user.encrypted_private_key.startswith(KEY_ENVELOPE_V2_PREFIX)
     assert user.private_key_iv == KEY_ENVELOPE_V2_IV_SENTINEL
-    assert database.user is user
+
+
+def test_active_key_registry_uses_the_frontend_fingerprint_contract():
+    public_key = {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "alice-public-x",
+        "y": "alice-public-y",
+    }
+    canonical_key = json.dumps(
+        {
+            "crv": "P-256",
+            "kty": "EC",
+            "x": "alice-public-x",
+            "y": "alice-public-y",
+        },
+        separators=(",", ":"),
+    )
+
+    assert (
+        get_public_key_fingerprint(public_key)
+        == hashlib.sha256(canonical_key.encode()).hexdigest()
+    )
+    assert get_public_key_fingerprint({"kty": "EC"}) is None
+
+
+def test_key_envelope_migration_keeps_active_registry_in_sync():
+    user = SimpleNamespace(
+        id=1,
+        active_e2ee_key_id="key-1",
+        encrypted_private_key="legacy-ciphertext",
+        private_key_iv="legacy-iv",
+    )
+    active_key = SimpleNamespace(
+        id="key-1",
+        user_id=1,
+        encrypted_private_key="legacy-ciphertext",
+        private_key_iv="legacy-iv",
+    )
+
+    class ScalarResult:
+        def first(self):
+            return active_key
+
+    class Result:
+        def scalars(self):
+            return ScalarResult()
+
+    class FakeDatabase:
+        async def execute(self, _statement):
+            return Result()
+
+        async def commit(self):
+            pass
+
+        async def refresh(self, _user):
+            pass
+
+    envelope = make_v2_envelope()
+    asyncio.run(UserRepository(FakeDatabase()).update_key_envelope(user, envelope))
+
+    expected_ciphertext, expected_iv = serialize_key_envelope_v2(envelope)
+    assert user.encrypted_private_key == expected_ciphertext
+    assert user.private_key_iv == expected_iv
+    assert active_key.encrypted_private_key == expected_ciphertext
+    assert active_key.private_key_iv == expected_iv
 
 
 def test_migration_requires_password_and_updates_only_current_user(monkeypatch):
