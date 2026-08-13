@@ -118,7 +118,7 @@ def upgrade() -> None:
         )
         bind.execute(
             sa.text(
-                "UPDATE users SET active_e2ee_key_id = :key_id " "WHERE id = :user_id"
+                "UPDATE users SET active_e2ee_key_id = :key_id WHERE id = :user_id"
             ),
             {"key_id": key_id, "user_id": user["id"]},
         )

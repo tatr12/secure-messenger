@@ -119,6 +119,19 @@ class UserRepository:
         stmt = select(UserE2EEKeyTable).where(
             UserE2EEKeyTable.id == user.active_e2ee_key_id,
             UserE2EEKeyTable.user_id == user.id,
+            UserE2EEKeyTable.status == "active",
+        )
+        result = await self.db.execute(stmt)
+        return result.scalars().first()
+
+    async def get_e2ee_key_by_id(
+        self,
+        user: UserTable,
+        key_id: str,
+    ) -> UserE2EEKeyTable | None:
+        stmt = select(UserE2EEKeyTable).where(
+            UserE2EEKeyTable.id == key_id,
+            UserE2EEKeyTable.user_id == user.id,
         )
         result = await self.db.execute(stmt)
         return result.scalars().first()

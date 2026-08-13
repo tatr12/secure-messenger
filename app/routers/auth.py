@@ -1,5 +1,6 @@
 import logging
 from datetime import UTC, datetime
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -15,6 +16,7 @@ from app.message_protocol import serialize_message
 from app.repositories import MessageRepository, SessionRepository, UserRepository
 from app.schemas import (
     KeyEnvelopeResponseSchema,
+    PublicE2EEKeySchema,
     PublicUserSchema,
     RegisterSchema,
     SessionResponseSchema,
@@ -89,6 +91,19 @@ def _invalid_session_response(detail: str) -> JSONResponse:
     response.headers["Cache-Control"] = "no-store"
     clear_refresh_cookie(response)
     return response
+
+
+def _public_e2ee_key_payload(key) -> dict:
+    """Serialize only metadata that another VØIDEN client may need."""
+    return {
+        "key_id": key.id,
+        "public_key": key.public_key,
+        "fingerprint": key.fingerprint,
+        "status": key.status,
+        "created_at": key.created_at,
+        "retired_at": key.retired_at,
+        "revoked_at": key.revoked_at,
+    }
 
 
 @router.post("/register")
@@ -390,6 +405,53 @@ async def update_key_envelope(
     repo = UserRepository(db)
     await repo.update_key_envelope(current_user, data.key_envelope)
     return {"status": "migrated", "version": 2}
+
+
+@router.get(
+    "/user/{username}/e2ee-keys/active",
+    response_model=PublicE2EEKeySchema,
+)
+async def get_active_e2ee_key(
+    username: str,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    """Return a contact's current public identity key, never its envelope."""
+    response.headers["Cache-Control"] = "no-store"
+    repo = UserRepository(db)
+    db_user = await repo.get_by_username(username)
+    if db_user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    active_key = await repo.get_active_e2ee_key(db_user)
+    if active_key is None:
+        raise HTTPException(status_code=404, detail="Active E2EE key not found")
+
+    return _public_e2ee_key_payload(active_key)
+
+
+@router.get(
+    "/user/{username}/e2ee-keys/{key_id}",
+    response_model=PublicE2EEKeySchema,
+)
+async def get_e2ee_key(
+    username: str,
+    key_id: UUID,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    """Return a public historical key only when it belongs to the contact."""
+    response.headers["Cache-Control"] = "no-store"
+    repo = UserRepository(db)
+    db_user = await repo.get_by_username(username)
+    if db_user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    key = await repo.get_e2ee_key_by_id(db_user, str(key_id))
+    if key is None:
+        raise HTTPException(status_code=404, detail="E2EE key not found")
+
+    return _public_e2ee_key_payload(key)
 
 
 @router.get("/user/{username}", response_model=PublicUserSchema)

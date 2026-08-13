@@ -3,7 +3,9 @@ import base64
 import hashlib
 import inspect
 import json
+from datetime import datetime
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 from fastapi import HTTPException, Response
@@ -74,6 +76,102 @@ def test_public_profile_does_not_return_private_key_material(monkeypatch):
     assert payload["public_key"] == user.public_key
     assert "encrypted_private_key" not in payload
     assert "private_key_iv" not in payload
+
+
+def test_active_e2ee_key_is_public_but_never_leaks_its_envelope(monkeypatch):
+    user = SimpleNamespace(id=1, username="alice")
+    active_key = SimpleNamespace(
+        id="b08a66f4-2b7a-49e9-a6b6-8a3a90bf9dc4",
+        user_id=1,
+        public_key={"kty": "EC", "crv": "P-256", "x": "x", "y": "y"},
+        fingerprint="a" * 64,
+        status="active",
+        created_at=datetime(2026, 8, 13),
+        retired_at=None,
+        revoked_at=None,
+        encrypted_private_key="must-not-leak",
+        private_key_iv="must-not-leak",
+    )
+
+    class FakeUserRepository:
+        def __init__(self, _db):
+            pass
+
+        async def get_by_username(self, _username):
+            return user
+
+        async def get_active_e2ee_key(self, db_user):
+            assert db_user is user
+            return active_key
+
+    monkeypatch.setattr(auth, "UserRepository", FakeUserRepository)
+    response = Response()
+    payload = asyncio.run(
+        auth.get_active_e2ee_key("alice", response=response, db=object())
+    )
+
+    assert payload == {
+        "key_id": active_key.id,
+        "public_key": active_key.public_key,
+        "fingerprint": active_key.fingerprint,
+        "status": "active",
+        "created_at": active_key.created_at,
+        "retired_at": None,
+        "revoked_at": None,
+    }
+    assert "encrypted_private_key" not in payload
+    assert "private_key_iv" not in payload
+    assert response.headers["Cache-Control"] == "no-store"
+
+    route = next(
+        route
+        for route in auth.router.routes
+        if route.path == "/user/{username}/e2ee-keys/active"
+    )
+    dependency_calls = {dependency.call for dependency in route.dependant.dependencies}
+    assert get_current_user not in dependency_calls
+
+
+def test_historical_e2ee_key_must_belong_to_the_requested_contact(monkeypatch):
+    key_id = UUID("b08a66f4-2b7a-49e9-a6b6-8a3a90bf9dc4")
+    user = SimpleNamespace(id=1, username="alice")
+    retired_key = SimpleNamespace(
+        id=str(key_id),
+        user_id=1,
+        public_key={"kty": "EC", "crv": "P-256", "x": "old-x", "y": "old-y"},
+        fingerprint="b" * 64,
+        status="retired",
+        created_at=datetime(2026, 7, 13),
+        retired_at=datetime(2026, 8, 13),
+        revoked_at=None,
+        encrypted_private_key="must-not-leak",
+        private_key_iv="must-not-leak",
+    )
+    calls = []
+
+    class FakeUserRepository:
+        def __init__(self, _db):
+            pass
+
+        async def get_by_username(self, _username):
+            return user
+
+        async def get_e2ee_key_by_id(self, db_user, requested_key_id):
+            calls.append((db_user, requested_key_id))
+            return retired_key
+
+    monkeypatch.setattr(auth, "UserRepository", FakeUserRepository)
+    response = Response()
+    payload = asyncio.run(
+        auth.get_e2ee_key("alice", key_id, response=response, db=object())
+    )
+
+    assert calls == [(user, str(key_id))]
+    assert payload["key_id"] == str(key_id)
+    assert payload["status"] == "retired"
+    assert "encrypted_private_key" not in payload
+    assert "private_key_iv" not in payload
+    assert response.headers["Cache-Control"] == "no-store"
 
 
 def test_key_envelope_is_bound_to_authenticated_user():

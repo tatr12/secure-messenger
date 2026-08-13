@@ -114,6 +114,16 @@ class PublicUserSchema(BaseModel):
     is_online: bool
 
 
+class PublicE2EEKeySchema(BaseModel):
+    key_id: str
+    public_key: dict
+    fingerprint: str | None
+    status: Literal["active", "retired", "revoked"]
+    created_at: datetime
+    retired_at: datetime | None
+    revoked_at: datetime | None
+
+
 class KeyEnvelopeResponseSchema(BaseModel):
     public_key: dict
     key_envelope: KeyEnvelopePayloadSchema
