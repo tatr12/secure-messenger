@@ -3,7 +3,11 @@ import {
   arrayBufferToBase64,
   createKeyEnvelopeV2,
   decryptMessagePacket,
+  fetchActivePublicE2EEKey,
   fetchKeyEnvelope,
+  fetchKeyEnvelopes,
+  fetchPublicE2EEKey,
+  getMessageKeyReferences,
   getPublicKeyFingerprint,
   importVerifiedPrivateKey,
   unlockKeyEnvelope,
@@ -58,6 +62,15 @@ const NOTIFICATION_SOUND_URL = '/audio_2026-06-13_23-53-24.mp3';
 const DEFAULT_BIO = 'В сети СМЕРТЬ В НИЩЕТЕ';
 const HISTORY_PAGE_SIZE = 50;
 const UNREAD_HISTORY_PAGE_SIZE = 100;
+
+function createEmptyE2EEKeyState() {
+  return {
+    keyId: null,
+    publicKey: null,
+    privateKey: null,
+    privateKeys: new Map(),
+  };
+}
 
 function mergeEncryptedHistoryRows(...collections) {
   const rowsById = new Map();
@@ -115,7 +128,7 @@ export function useMessenger() {
   const messageEventQueueRef = useRef(null);
   const historyBeforeIdRef = useRef(null);
   const historyLoadingRef = useRef(false);
-  const myKeysRef = useRef({ publicKey: null, privateKey: null });
+  const myKeysRef = useRef(createEmptyE2EEKeyState());
   const sessionTokenRef = useRef(null);
   const sessionRefreshPromiseRef = useRef(null);
   const sessionRevocationPromiseRef = useRef(null);
@@ -164,6 +177,95 @@ export function useMessenger() {
       currentUsername,
     );
   };
+
+  function clearInMemoryKeys() {
+    myKeysRef.current.privateKeys?.clear();
+    myKeysRef.current = createEmptyE2EEKeyState();
+  }
+
+  function setUnlockedActiveKey({ keyId, publicKey, privateKey }) {
+    setUnlockedKeyring({
+      activeKey: { keyId, publicKey, privateKey },
+      privateKeys: new Map([[keyId, privateKey]]),
+    });
+  }
+
+  function setUnlockedKeyring({ activeKey, privateKeys }) {
+    clearInMemoryKeys();
+    myKeysRef.current = {
+      keyId: activeKey.keyId,
+      publicKey: activeKey.publicKey,
+      privateKey: activeKey.privateKey,
+      privateKeys,
+    };
+  }
+
+  async function unlockSessionKeyring(keyEnvelopes, accountPassword, accountUsername) {
+    if (!Array.isArray(keyEnvelopes)) {
+      throw new Error('Не получен список E2EE-ключей аккаунта');
+    }
+
+    const privateKeys = new Map();
+    let activeKey = null;
+    let migratedEnvelope = null;
+
+    for (const keyRecord of keyEnvelopes) {
+      if (keyRecord.status === 'revoked') continue;
+      const unlocked = await unlockKeyEnvelope({
+        keyEnvelope: keyRecord.key_envelope,
+        password: accountPassword,
+        username: accountUsername,
+        publicKey: keyRecord.public_key,
+      });
+      privateKeys.set(keyRecord.key_id, unlocked.privateKey);
+
+      if (keyRecord.status === 'active') {
+        if (activeKey) {
+          throw new Error('Получено несколько активных E2EE-ключей аккаунта');
+        }
+        activeKey = {
+          keyId: keyRecord.key_id,
+          publicKey: keyRecord.public_key,
+          privateKey: unlocked.privateKey,
+        };
+        migratedEnvelope = unlocked.migratedEnvelope;
+      } else if (unlocked.migratedEnvelope) {
+        throw new Error('Исторический E2EE-ключ требует неподдерживаемой миграции');
+      }
+    }
+
+    if (!activeKey) {
+      throw new Error('Не найден активный E2EE-ключ аккаунта');
+    }
+    return { activeKey, privateKeys, migratedEnvelope };
+  }
+
+  function getPrivateKeyForMessage(message, currentUsername, fallbackPrivateKey) {
+    const references = getMessageKeyReferences(message, currentUsername);
+    if (!references) {
+      return { privateKey: fallbackPrivateKey, references: null };
+    }
+    return {
+      privateKey: myKeysRef.current.privateKeys.get(references.myKeyId) ?? null,
+      references,
+    };
+  }
+
+  function serializeOutboundPacket(packet) {
+    const wirePacket = {
+      client_id: packet.clientId,
+      to: packet.to,
+      ciphertext: packet.ciphertext,
+      iv: packet.iv,
+      time: packet.time,
+      version: packet.version,
+    };
+    if (packet.version === 2) {
+      wirePacket.sender_key_id = packet.senderKeyId;
+      wirePacket.recipient_key_id = packet.recipientKeyId;
+    }
+    return wirePacket;
+  }
 
   const closeCurrentWebSocket = (reason) => {
     const currentWebSocket = wsRef.current;
@@ -309,7 +411,7 @@ export function useMessenger() {
       attachmentDownloadIds.clear();
       pendingAttachmentDeletes.clear();
       contactKeyWarningNotifications.clear();
-      myKeysRef.current = { publicKey: null, privateKey: null };
+      clearInMemoryKeys();
       sessionTokenRef.current = null;
       sessionRefreshPromiseRef.current = null;
       chatPreferencesRef.current = {};
@@ -470,18 +572,23 @@ export function useMessenger() {
     sessionGeneration,
     profileCache = null,
   ) {
-    let profile = profileCache?.get(partnerUsername);
+    const cachedContact = profileCache?.get(partnerUsername);
+    let profile = cachedContact?.profile ?? cachedContact;
     if (!profile) {
       const response = await fetch(`/user/${partnerUsername}`);
       if (!response.ok) {
         throw new Error(`Не удалось получить ключ контакта: HTTP ${response.status}`);
       }
       profile = await response.json();
-      profileCache?.set(partnerUsername, profile);
     }
+    let activeKey = cachedContact?.activeKey;
+    if (!activeKey) {
+      activeKey = await fetchActivePublicE2EEKey(partnerUsername);
+    }
+    profileCache?.set(partnerUsername, { profile, activeKey });
     if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return null;
 
-    const keyFingerprint = await getPublicKeyFingerprint(profile.public_key);
+    const keyFingerprint = activeKey.fingerprint;
     if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return null;
 
     const keyTrust = observeContactKey(
@@ -490,7 +597,75 @@ export function useMessenger() {
       keyFingerprint,
     );
     updateContactKeyWarning(profile.username || partnerUsername, keyTrust);
-    return { profile, keyFingerprint, keyTrust };
+    return {
+      profile: { ...profile, public_key: activeKey.public_key },
+      keyId: activeKey.key_id,
+      keyFingerprint,
+      keyTrust,
+    };
+  }
+
+  async function resolveV2PacketContactKey(
+    encryptedMessage,
+    currentUsername,
+    sessionGeneration,
+    profileCache = null,
+    keyCache = null,
+  ) {
+    const references = getMessageKeyReferences(
+      encryptedMessage,
+      currentUsername,
+    );
+    if (!references) return null;
+
+    const cacheKey = `${references.partnerUsername}:${references.partnerKeyId}`;
+    let packetKey = keyCache?.get(cacheKey);
+    if (!packetKey) {
+      packetKey = await fetchPublicE2EEKey(
+        references.partnerUsername,
+        references.partnerKeyId,
+      );
+      keyCache?.set(cacheKey, packetKey);
+    }
+    if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return null;
+    if (packetKey.status === 'revoked') {
+      throw new Error('Ключ E2EE-пакета отозван');
+    }
+
+    const cachedContact = profileCache?.get(references.partnerUsername);
+    let profile = cachedContact?.profile ?? cachedContact;
+    if (!profile) {
+      const response = await fetch(`/user/${references.partnerUsername}`);
+      if (!response.ok) {
+        throw new Error('Не удалось получить профиль контакта для E2EE-пакета');
+      }
+      profile = await response.json();
+      profileCache?.set(references.partnerUsername, { profile });
+    }
+    if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return null;
+
+    const keyTrust = packetKey.status === 'active'
+      ? observeContactKey(
+        currentUsername,
+        profile.username || references.partnerUsername,
+        packetKey.fingerprint,
+      )
+      : { status: 'historical' };
+    if (packetKey.status === 'active') {
+      updateContactKeyWarning(
+        profile.username || references.partnerUsername,
+        keyTrust,
+      );
+    }
+
+    return {
+      profile: { ...profile, public_key: packetKey.public_key },
+      keyId: packetKey.key_id,
+      keyFingerprint: packetKey.fingerprint,
+      keyTrust,
+      status: packetKey.status,
+      references,
+    };
   }
 
   function verifyPartnerKey() {
@@ -884,13 +1059,39 @@ export function useMessenger() {
   ) {
     const decryptedEvents = [];
     const partnerProfiles = new Map();
+    const packetKeys = new Map();
 
     for (const encryptedMessage of encryptedMessages) {
       if (!sessionLifecycleRef.current.isActive(sessionGeneration)) break;
 
       try {
+        const { privateKey: messagePrivateKey, references } = getPrivateKeyForMessage(
+          encryptedMessage,
+          currentUsername,
+          myPrivateKey,
+        );
+        if (!messagePrivateKey) {
+          console.warn(
+            '[History] Не найден разблокированный ключ для E2EE-пакета',
+            { messageId: encryptedMessage.id, version: encryptedMessage.version },
+          );
+          continue;
+        }
+
         let verifiedContact = null;
-        if (encryptedMessage.from !== currentUsername) {
+        if (references) {
+          verifiedContact = await resolveV2PacketContactKey(
+            encryptedMessage,
+            currentUsername,
+            sessionGeneration,
+            partnerProfiles,
+            packetKeys,
+          );
+          if (!sessionLifecycleRef.current.isActive(sessionGeneration)) break;
+          if (!verifiedContact || verifiedContact.keyTrust.status === 'changed') {
+            continue;
+          }
+        } else if (encryptedMessage.from !== currentUsername) {
           verifiedContact = await resolveContactKey(
             encryptedMessage.from,
             currentUsername,
@@ -905,7 +1106,7 @@ export function useMessenger() {
 
         const decryptedText = await decryptMessagePacket(
           encryptedMessage,
-          myPrivateKey,
+          messagePrivateKey,
           currentUsername,
           verifiedContact?.profile,
         );
@@ -1166,12 +1367,6 @@ export function useMessenger() {
           return;
         }
 
-        // Сохранение ключей в ref для дальнейшего использования
-        myKeysRef.current = {
-          publicKey: publicKeyJwk,
-          privateKey: sessionPrivateKey,
-        };
-
         showNotification("Регистрация успешна! Входим...", "success");
 
         const loginResp = await fetch(`/login`, {
@@ -1189,6 +1384,37 @@ export function useMessenger() {
         if (loginResp.ok) {
           const loginData = await loginResp.json();
           const loggedUser = loginData.user;
+          try {
+            const userData = await fetchKeyEnvelope(loginData.access_token);
+            const [generatedFingerprint, storedFingerprint] = await Promise.all([
+              getPublicKeyFingerprint(publicKeyJwk),
+              getPublicKeyFingerprint(userData.public_key),
+            ]);
+            if (generatedFingerprint !== storedFingerprint) {
+              throw new Error('Публичный E2EE-ключ регистрации не совпадает с ключом аккаунта');
+            }
+            setUnlockedActiveKey({
+              keyId: userData.key_id,
+              publicKey: userData.public_key,
+              privateKey: sessionPrivateKey,
+            });
+          } catch (keyError) {
+            clearInMemoryKeys();
+            console.error('[Registration] Не удалось подтвердить ключи нового аккаунта', keyError);
+            showNotification(
+              'Аккаунт создан, но ключи не удалось безопасно подтвердить. Выполните вход заново.',
+              'error',
+            );
+            try {
+              await revokeSession(loginData.access_token);
+            } catch (revokeError) {
+              console.warn('[AUTH] Не удалось отозвать незавершённую сессию', revokeError);
+            }
+            setIsRegMode(false);
+            setPassword('');
+            setConfirmPassword('');
+            return;
+          }
           const sessionGeneration = beginSession();
 
           setUserId(loggedUser.id);
@@ -1222,7 +1448,7 @@ export function useMessenger() {
 
         setIsRegMode(false);
         if (!autoLoginSucceeded) {
-          myKeysRef.current = { publicKey: null, privateKey: null };
+          clearInMemoryKeys();
           setUsername('');
           setDisplayName('');
           setEmail('');
@@ -1257,22 +1483,22 @@ export function useMessenger() {
 
         const data = await resp.json();
         const loggedUser = data.user;
-        myKeysRef.current = { publicKey: null, privateKey: null };
+        clearInMemoryKeys();
 
         // Попытка восстановить privateKey из зашифрованных данных
         try {
-          const userData = await fetchKeyEnvelope(data.access_token);
-          const { privateKey, migratedEnvelope } = await unlockKeyEnvelope({
-            keyEnvelope: userData.key_envelope,
+          const keyEnvelopes = await fetchKeyEnvelopes(data.access_token);
+          const {
+            activeKey,
+            privateKeys,
+            migratedEnvelope,
+          } = await unlockSessionKeyring(
+            keyEnvelopes,
             password,
-            username: loggedUser.username,
-            publicKey: userData.public_key,
-          });
+            loggedUser.username,
+          );
 
-          myKeysRef.current = {
-            publicKey: userData.public_key,
-            privateKey
-          };
+          setUnlockedKeyring({ activeKey, privateKeys });
 
           if (migratedEnvelope) {
             try {
@@ -1290,7 +1516,7 @@ export function useMessenger() {
           }
         } catch (keyErr) {
           console.error('[Login] Ошибка восстановления приватного ключа:', keyErr);
-          myKeysRef.current = { publicKey: null, privateKey: null };
+          clearInMemoryKeys();
           showNotification(
             'Не удалось разблокировать ключи аккаунта. Вход остановлен.',
             'error'
@@ -1387,13 +1613,7 @@ export function useMessenger() {
         if (!isCurrentSocket()) return;
 
         try {
-          ws.send(JSON.stringify({
-            client_id: queued.clientId,
-            to: queued.to,
-            ciphertext: queued.ciphertext,
-            iv: queued.iv,
-            time: queued.time
-          }));
+          ws.send(JSON.stringify(serializeOutboundPacket(queued)));
         } catch (error) {
           console.warn('[WS] Сообщение осталось в очереди подтверждения', error);
           return;
@@ -1493,6 +1713,23 @@ export function useMessenger() {
         return;
       }
 
+      if (data.type === 'message_rejected') {
+        outboundQueueRef.current.delete(data.client_id);
+        updateMessageEvents((events) => events.map((item) => (
+          item.clientId === data.client_id
+            ? { ...item, status: 'error' }
+            : item
+        )), user);
+        showNotification(
+          data.code === 'recipient-key-is-not-active' ||
+            data.code === 'sender-key-is-not-active'
+            ? 'Ключ контакта изменился. Сверьте его и отправьте сообщение повторно.'
+            : 'Сервер отклонил E2EE-пакет. Сообщение не отправлено.',
+          'error',
+        );
+        return;
+      }
+
       if (
         Number.isInteger(data.id) &&
         receivedMessageIdsRef.current.has(data.id)
@@ -1502,14 +1739,30 @@ export function useMessenger() {
       }
 
       try {
-        const privateKey = myKeysRef.current.privateKey;
-        if (!privateKey) return;
-
-        const verifiedContact = await resolveContactKey(
-          data.from,
+        const { privateKey, references } = getPrivateKeyForMessage(
+          data,
           user,
-          sessionGeneration,
+          myKeysRef.current.privateKey,
         );
+        if (!privateKey) {
+          console.warn('[WS] Не найден разблокированный ключ для E2EE-пакета', {
+            messageId: data.id,
+            version: data.version,
+          });
+          return;
+        }
+
+        const verifiedContact = references
+          ? await resolveV2PacketContactKey(
+            data,
+            user,
+            sessionGeneration,
+          )
+          : await resolveContactKey(
+            data.from,
+            user,
+            sessionGeneration,
+          );
         if (!isCurrentSocket()) return;
         const senderName = verifiedContact?.profile.display_name || data.from;
         if (!userCacheRef.current[data.from]) {
@@ -1606,9 +1859,11 @@ export function useMessenger() {
     sessionGeneration,
   ) {
     const lifecycle = sessionLifecycleRef.current;
-    const privateKey = myKeysRef.current.privateKey;
+    const { privateKey, keyId: senderKeyId } = myKeysRef.current;
 
-    if (!lifecycle.isActive(sessionGeneration) || !privateKey) return false;
+    if (!lifecycle.isActive(sessionGeneration) || !privateKey || !senderKeyId) {
+      return false;
+    }
 
     try {
       const verifiedContact = await resolveContactKey(
@@ -1621,6 +1876,10 @@ export function useMessenger() {
         throw new Error('Ключ получателя изменился и требует повторной проверки');
       }
       const targetData = verifiedContact.profile;
+      const recipientKeyId = verifiedContact.keyId;
+      if (!recipientKeyId) {
+        throw new Error('Не найден активный E2EE-ключ получателя');
+      }
 
       const targetPublicKey = await window.crypto.subtle.importKey(
         "jwk", targetData.public_key,
@@ -1654,18 +1913,15 @@ export function useMessenger() {
         ciphertext: ciphertextBase64,
         iv: ivBase64,
         time: timeString,
+        version: 2,
+        senderKeyId,
+        recipientKeyId,
       };
       outboundQueueRef.current.set(clientId, packet);
 
       const currentWebSocket = wsRef.current;
       if (currentWebSocket?.readyState === WebSocket.OPEN) {
-        currentWebSocket.send(JSON.stringify({
-          client_id: clientId,
-          to: currentTarget,
-          ciphertext: ciphertextBase64,
-          iv: ivBase64,
-          time: timeString,
-        }));
+        currentWebSocket.send(JSON.stringify(serializeOutboundPacket(packet)));
       }
       return true;
     } catch (error) {
@@ -1758,7 +2014,8 @@ export function useMessenger() {
     const sessionGeneration = lifecycle.currentGeneration();
     if (
       !lifecycle.isActive(sessionGeneration) ||
-      !myKeysRef.current.privateKey
+      !myKeysRef.current.privateKey ||
+      !myKeysRef.current.keyId
     ) return false;
 
     const eventId = window.crypto.randomUUID();
@@ -1787,6 +2044,7 @@ export function useMessenger() {
       attachmentUploadOperationRef.current ||
       !accessToken ||
       !myKeysRef.current.privateKey ||
+      !myKeysRef.current.keyId ||
       !lifecycle.isActive(sessionGeneration)
     ) return false;
 
@@ -2082,7 +2340,7 @@ export function useMessenger() {
       reason === 'switch-account' ? 'Switching account' : 'Logging out'
     );
 
-    myKeysRef.current = { publicKey: null, privateKey: null };
+    clearInMemoryKeys();
     outboundQueueRef.current.clear();
     deliveryReceiptQueueRef.current.clear();
     receivedMessageIdsRef.current.clear();
