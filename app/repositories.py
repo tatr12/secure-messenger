@@ -10,6 +10,7 @@ from app.key_envelopes import serialize_key_envelope_v2
 from app.models import (
     AuthSessionTable,
     ChatPreferenceTable,
+    ContactTable,
     EncryptedAttachmentTable,
     MessageTable,
     UserE2EEKeyTable,
@@ -213,6 +214,82 @@ class UserRepository:
             db_user.bio = bio
             await self.db.commit()
         return db_user
+
+
+class ContactRepository:
+    """Persistence for one-way user-owned address-book entries."""
+
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def list_for_owner(
+        self,
+        owner_id: int,
+    ) -> list[tuple[ContactTable, UserTable]]:
+        stmt = (
+            select(ContactTable, UserTable)
+            .join(UserTable, UserTable.id == ContactTable.contact_id)
+            .where(ContactTable.owner_id == owner_id)
+            .order_by(func.lower(UserTable.display_name), UserTable.username)
+        )
+        result = await self.db.execute(stmt)
+        return list(result.all())
+
+    async def get_for_owner(
+        self,
+        owner_id: int,
+        contact_id: int,
+    ) -> ContactTable | None:
+        stmt = select(ContactTable).where(
+            ContactTable.owner_id == owner_id,
+            ContactTable.contact_id == contact_id,
+        )
+        result = await self.db.execute(stmt)
+        return result.scalars().first()
+
+    async def add_for_owner(
+        self,
+        owner_id: int,
+        contact_id: int,
+    ) -> tuple[ContactTable, bool]:
+        if owner_id == contact_id:
+            raise ValueError("Cannot add the current user as a contact")
+
+        existing = await self.get_for_owner(owner_id, contact_id)
+        if existing is not None:
+            return existing, False
+
+        contact = ContactTable(owner_id=owner_id, contact_id=contact_id)
+        self.db.add(contact)
+        try:
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
+            existing = await self.get_for_owner(owner_id, contact_id)
+            if existing is None:
+                raise
+            return existing, False
+
+        await self.db.refresh(contact)
+        return contact, True
+
+    async def remove_for_owner(self, owner_id: int, contact_id: int) -> bool:
+        stmt = (
+            select(ContactTable)
+            .where(
+                ContactTable.owner_id == owner_id,
+                ContactTable.contact_id == contact_id,
+            )
+            .with_for_update()
+        )
+        result = await self.db.execute(stmt)
+        contact = result.scalars().first()
+        if contact is None:
+            return False
+
+        await self.db.delete(contact)
+        await self.db.commit()
+        return True
 
 
 class MessageRepository:

@@ -189,3 +189,12 @@ class ChatPreferenceResponseSchema(BaseModel):
     is_muted: bool
     is_archived: bool
     updated_at: datetime
+
+
+class ContactResponseSchema(BaseModel):
+    username: str
+    display_name: str
+    bio: str
+    avatar_url: str | None
+    is_online: bool
+    added_at: datetime
