@@ -274,6 +274,12 @@ class AttachmentRepository:
         result = await self.db.execute(stmt)
         return int(result.scalar_one())
 
+    async def lock_sender(self, sender: str) -> None:
+        """Serialize attachment quota checks for one sender in PostgreSQL."""
+        await self.db.execute(
+            select(UserTable.id).where(UserTable.username == sender).with_for_update()
+        )
+
     @staticmethod
     def _matches(
         existing: EncryptedAttachmentTable,

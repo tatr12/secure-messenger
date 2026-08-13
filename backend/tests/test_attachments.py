@@ -57,6 +57,9 @@ def test_attachment_upload_stores_only_ciphertext_metadata(monkeypatch):
             assert attachment_id == str(ATTACHMENT_ID)
             return None
 
+        async def lock_sender(self, sender):
+            assert sender == "alice"
+
         async def get_sender_usage(self, sender):
             assert sender == "alice"
             return 0
@@ -110,6 +113,9 @@ def test_attachment_upload_enforces_the_sender_quota(monkeypatch):
 
         async def get_by_id(self, _attachment_id):
             return None
+
+        async def lock_sender(self, sender):
+            assert sender == "alice"
 
         async def get_sender_usage(self, _sender):
             return 10

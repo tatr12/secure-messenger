@@ -81,6 +81,7 @@ async def upload_attachment(
         settings.ATTACHMENT_MAX_CIPHERTEXT_BYTES,
     )
     repository = AttachmentRepository(db)
+    await repository.lock_sender(current_user.username)
     existing = await repository.get_by_id(str(attachment_id))
     if existing is None:
         current_usage = await repository.get_sender_usage(current_user.username)
