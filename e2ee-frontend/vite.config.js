@@ -18,6 +18,7 @@ export default defineConfig(({ mode }) => {
         "/user": backendTarget,
         "/history": backendTarget,
         "/chat-preferences": backendTarget,
+        "/contacts": backendTarget,
         "/attachments": backendTarget,
         "/search": backendTarget,
         "/health": backendTarget,

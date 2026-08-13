@@ -558,6 +558,9 @@ export function useMessenger() {
             ...data,
             keyFingerprint,
             keyTrust,
+            isContact: contacts.some(
+              (contact) => contact.username === data.username,
+            ),
           });
           return true;
         }
@@ -2365,7 +2368,10 @@ export function useMessenger() {
     }
   }
 
-  async function decryptAttachmentToBlob(attachment) {
+  async function decryptAttachmentToBlob(
+    attachment,
+    { notifyOnError = true } = {},
+  ) {
     const lifecycle = sessionLifecycleRef.current;
     const sessionGeneration = lifecycle.currentGeneration();
     const accessToken = sessionTokenRef.current;
@@ -2398,7 +2404,7 @@ export function useMessenger() {
       plaintext = null;
       return blob;
     } catch (error) {
-      if (lifecycle.isActive(sessionGeneration)) {
+      if (notifyOnError && lifecycle.isActive(sessionGeneration)) {
         console.error('[Attachment] Не удалось расшифровать вложение', error);
         showNotification(
           'Не удалось проверить и расшифровать вложение.',
@@ -2442,9 +2448,9 @@ export function useMessenger() {
     }
   }
 
-  async function previewAttachment(attachment) {
+  async function previewAttachment(attachment, options) {
     if (!isPreviewableImage(attachment)) return null;
-    return decryptAttachmentToBlob(attachment);
+    return decryptAttachmentToBlob(attachment, options);
   }
 
   async function removeEncryptedAttachment(

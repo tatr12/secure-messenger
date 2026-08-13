@@ -1,5 +1,13 @@
 import { useEffect } from 'react';
-import { AlertTriangle, Check, MessageCircle, ShieldCheck, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  MessageCircle,
+  ShieldCheck,
+  UserCheck,
+  UserPlus,
+  X,
+} from 'lucide-react';
 
 import { formatPublicKeyFingerprint } from '../../../../crypto';
 
@@ -24,7 +32,14 @@ const keyTrustCopy = {
   },
 };
 
-export default function PartnerProfileDialog({ profile, onClose, onVerifyKey }) {
+export default function PartnerProfileDialog({
+  profile,
+  isContact = false,
+  contactAction = '',
+  onClose,
+  onVerifyKey,
+  onAddContact,
+}) {
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') onClose();
@@ -99,6 +114,23 @@ export default function PartnerProfileDialog({ profile, onClose, onVerifyKey }) 
           >
             <Check size={16} />
             Я сверил(а) этот отпечаток
+          </button>
+        )}
+
+        {isContact ? (
+          <div className="partner-profile__contact-saved">
+            <UserCheck size={16} />
+            В контактах
+          </div>
+        ) : (
+          <button
+            className="partner-profile__add-contact"
+            type="button"
+            disabled={contactAction === 'adding'}
+            onClick={onAddContact}
+          >
+            <UserPlus size={16} />
+            {contactAction === 'adding' ? 'Добавляем…' : 'Добавить в контакты'}
           </button>
         )}
 

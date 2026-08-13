@@ -3,11 +3,15 @@ import test from 'node:test';
 
 import createViteConfig from '../vite.config.js';
 
-test('development proxy forwards encrypted attachment requests to the backend', () => {
+test('development proxy forwards authenticated attachment and contact requests', () => {
   const config = createViteConfig({ mode: 'test' });
 
   assert.equal(
     config.server.proxy['/attachments'],
+    'http://127.0.0.1:8000',
+  );
+  assert.equal(
+    config.server.proxy['/contacts'],
     'http://127.0.0.1:8000',
   );
 });

@@ -168,8 +168,31 @@ export default function ChatPage({ messenger }) {
       {messenger.viewingPartnerProfile && (
         <PartnerProfileDialog
           profile={messenger.viewingPartnerProfile}
+          isContact={
+            messenger.viewingPartnerProfile.isContact ||
+            messenger.contacts.some(
+              (contact) => (
+                contact.username === messenger.viewingPartnerProfile.username
+              ),
+            )
+          }
+          contactAction={
+            messenger.contactActions[
+              messenger.viewingPartnerProfile.username
+            ] || ''
+          }
           onClose={() => messenger.setViewingPartnerProfile(null)}
           onVerifyKey={messenger.verifyPartnerKey}
+          onAddContact={async () => {
+            const added = await messenger.addContact(
+              messenger.viewingPartnerProfile.username,
+            );
+            if (added) {
+              messenger.setViewingPartnerProfile((current) => (
+                current ? { ...current, isContact: true } : current
+              ));
+            }
+          }}
         />
       )}
 

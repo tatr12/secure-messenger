@@ -52,6 +52,12 @@ function highlightText(text, query) {
   return parts;
 }
 
+function revokeObjectUrl(objectUrlRef) {
+  if (!objectUrlRef.current) return;
+  URL.revokeObjectURL(objectUrlRef.current);
+  objectUrlRef.current = '';
+}
+
 export default function MessageCard({
   text,
   time,
@@ -78,8 +84,14 @@ export default function MessageCard({
   const [actionsOpen, setActionsOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [attachmentPreview, setAttachmentPreview] = useState(null);
-  const previewUrlRef = useRef('');
+  const [inlineImageUrl, setInlineImageUrl] = useState('');
+  const attachmentElementRef = useRef(null);
+  const inlineImageUrlRef = useRef('');
+  const dialogPreviewUrlRef = useRef('');
+  const previewAttachmentRef = useRef(onPreviewAttachment);
+  const attachmentRef = useRef(attachment);
   const isMountedRef = useRef(true);
+  const isImageAttachment = isPreviewableImage(attachment);
   const statusLabel = getMessageStatusLabel(status);
   const statusIcon = {
     sending: <Clock3 size={13} />,
@@ -94,31 +106,85 @@ export default function MessageCard({
   );
 
   const releaseAttachmentPreview = () => {
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-      previewUrlRef.current = '';
-    }
+    revokeObjectUrl(dialogPreviewUrlRef);
     setAttachmentPreview(null);
   };
 
-  useEffect(() => () => {
-    isMountedRef.current = false;
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-    }
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      revokeObjectUrl(inlineImageUrlRef);
+      revokeObjectUrl(dialogPreviewUrlRef);
+    };
   }, []);
 
+  useEffect(() => {
+    previewAttachmentRef.current = onPreviewAttachment;
+  }, [onPreviewAttachment]);
+
+  useEffect(() => {
+    attachmentRef.current = attachment;
+  }, [attachment]);
+
+  useEffect(() => {
+    if (!isImageAttachment || !attachmentElementRef.current) return undefined;
+
+    let cancelled = false;
+    const loadInlinePreview = async () => {
+      const currentAttachment = attachmentRef.current;
+      if (!currentAttachment) return;
+
+      const blob = await previewAttachmentRef.current?.(currentAttachment, {
+        notifyOnError: false,
+      });
+      if (!blob || cancelled || !isMountedRef.current) return;
+
+      revokeObjectUrl(inlineImageUrlRef);
+      const objectUrl = URL.createObjectURL(blob);
+      inlineImageUrlRef.current = objectUrl;
+      setInlineImageUrl(objectUrl);
+    };
+
+    const observer = typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        void loadInlinePreview();
+      }, { rootMargin: '160px 0px' })
+      : null;
+
+    if (observer) {
+      observer.observe(attachmentElementRef.current);
+    } else {
+      void loadInlinePreview();
+    }
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      revokeObjectUrl(inlineImageUrlRef);
+    };
+  }, [attachment?.id, attachment?.type, isImageAttachment]);
+
   const openAttachmentPreview = async () => {
-    if (!isPreviewableImage(attachment)) return;
+    if (!isImageAttachment) return;
+
+    if (inlineImageUrl) {
+      setAttachmentPreview({
+        name: attachment.name,
+        size: attachment.size,
+        url: inlineImageUrl,
+      });
+      return;
+    }
 
     const blob = await onPreviewAttachment?.(attachment);
     if (!blob || !isMountedRef.current) return;
 
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-    }
+    revokeObjectUrl(dialogPreviewUrlRef);
     const objectUrl = URL.createObjectURL(blob);
-    previewUrlRef.current = objectUrl;
+    dialogPreviewUrlRef.current = objectUrl;
     setAttachmentPreview({
       name: attachment.name,
       size: attachment.size,
@@ -154,44 +220,66 @@ export default function MessageCard({
       ) : (
         <>
           {attachment && (
-            <div className="message-card__attachment">
-              <span className="message-card__attachment-icon">
-                {attachment.type.startsWith('image/')
-                  ? <Image size={21} />
-                  : <File size={21} />}
-              </span>
-              <span className="message-card__attachment-info">
-                <strong>{attachment.name}</strong>
-                <small>
-                  {formatAttachmentSize(attachment.size)} · E2EE
-                </small>
-              </span>
-              <span className="message-card__attachment-actions">
-                {isPreviewableImage(attachment) && (
+            <div
+              ref={isImageAttachment ? attachmentElementRef : null}
+              className={`message-card__attachment ${
+                inlineImageUrl ? 'has-image-preview' : ''
+              }`}
+            >
+              {inlineImageUrl && (
+                <button
+                  className="message-card__image-preview"
+                  type="button"
+                  aria-label={`Открыть ${attachment.name}`}
+                  title="Открыть изображение"
+                  onClick={openAttachmentPreview}
+                >
+                  <img
+                    src={inlineImageUrl}
+                    alt={`Расшифрованное изображение: ${attachment.name}`}
+                  />
+                  <span>
+                    <Eye size={19} />
+                  </span>
+                </button>
+              )}
+              <div className="message-card__attachment-details">
+                <span className="message-card__attachment-icon">
+                  {isImageAttachment ? <Image size={21} /> : <File size={21} />}
+                </span>
+                <span className="message-card__attachment-info">
+                  <strong>{attachment.name}</strong>
+                  <small>
+                    {formatAttachmentSize(attachment.size)} · E2EE
+                  </small>
+                </span>
+                <span className="message-card__attachment-actions">
+                  {isImageAttachment && !inlineImageUrl && (
+                    <button
+                      type="button"
+                      aria-label={`Открыть ${attachment.name}`}
+                      title="Расшифровать и открыть"
+                      disabled={attachmentProcessing}
+                      onClick={openAttachmentPreview}
+                    >
+                      {attachmentProcessing
+                        ? <LoaderCircle className="is-spinning" size={18} />
+                        : <Eye size={18} />}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    aria-label={`Открыть ${attachment.name}`}
-                    title="Расшифровать и открыть"
+                    aria-label={`Скачать ${attachment.name}`}
+                    title="Расшифровать и скачать"
                     disabled={attachmentProcessing}
-                    onClick={openAttachmentPreview}
+                    onClick={() => onDownloadAttachment?.(attachment)}
                   >
                     {attachmentProcessing
                       ? <LoaderCircle className="is-spinning" size={18} />
-                      : <Eye size={18} />}
+                      : <Download size={18} />}
                   </button>
-                )}
-                <button
-                  type="button"
-                  aria-label={`Скачать ${attachment.name}`}
-                  title="Расшифровать и скачать"
-                  disabled={attachmentProcessing}
-                  onClick={() => onDownloadAttachment?.(attachment)}
-                >
-                  {attachmentProcessing
-                    ? <LoaderCircle className="is-spinning" size={18} />
-                    : <Download size={18} />}
-                </button>
-              </span>
+                </span>
+              </div>
             </div>
           )}
           {text && (
