@@ -20,6 +20,40 @@ export const base64ToArrayBuffer = (base64) => {
   return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)).buffer;
 };
 
+export async function getPublicKeyFingerprint(publicKey) {
+  if (
+    publicKey?.kty !== 'EC' ||
+    publicKey?.crv !== 'P-256' ||
+    typeof publicKey.x !== 'string' ||
+    typeof publicKey.y !== 'string' ||
+    !publicKey.x ||
+    !publicKey.y
+  ) {
+    throw new Error('Недопустимый публичный E2EE-ключ');
+  }
+
+  const canonicalKey = JSON.stringify({
+    crv: publicKey.crv,
+    kty: publicKey.kty,
+    x: publicKey.x,
+    y: publicKey.y,
+  });
+  const digest = await getWebCrypto().subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(canonicalKey),
+  );
+  return Array.from(new Uint8Array(digest), (byte) => (
+    byte.toString(16).padStart(2, '0')
+  )).join('');
+}
+
+export function formatPublicKeyFingerprint(fingerprint) {
+  if (!/^[a-f0-9]{64}$/.test(fingerprint)) {
+    throw new Error('Недопустимый отпечаток публичного ключа');
+  }
+  return fingerprint.toUpperCase().match(/.{1,8}/g).join(' ');
+}
+
 async function deriveWrappingKey(password, salt, iterations, usages) {
   const webCrypto = getWebCrypto();
   const baseKey = await webCrypto.subtle.importKey(

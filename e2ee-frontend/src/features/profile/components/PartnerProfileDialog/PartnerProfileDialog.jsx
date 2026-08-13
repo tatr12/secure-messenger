@@ -1,9 +1,30 @@
 import { useEffect } from 'react';
-import { MessageCircle, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Check, MessageCircle, ShieldCheck, X } from 'lucide-react';
+
+import { formatPublicKeyFingerprint } from '../../../../crypto';
 
 import './PartnerProfileDialog.css';
 
-export default function PartnerProfileDialog({ profile, onClose }) {
+const keyTrustCopy = {
+  verified: {
+    title: 'Отпечаток подтверждён',
+    description: 'Вы отметили этот ключ как сверенный вне VØIDEN.',
+  },
+  changed: {
+    title: 'Ключ контакта изменился',
+    description: 'Сверьте новый отпечаток с контактом перед подтверждением.',
+  },
+  unverified: {
+    title: 'Ключ ещё не подтверждён',
+    description: 'Сравните отпечаток с контактом по независимому каналу.',
+  },
+  unavailable: {
+    title: 'Не удалось проверить ключ',
+    description: 'Попробуйте открыть профиль ещё раз.',
+  },
+};
+
+export default function PartnerProfileDialog({ profile, onClose, onVerifyKey }) {
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') onClose();
@@ -12,6 +33,12 @@ export default function PartnerProfileDialog({ profile, onClose }) {
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+
+  const trustStatus = profile.keyTrust?.status || 'unavailable';
+  const trustCopy = keyTrustCopy[trustStatus];
+  const fingerprint = profile.keyFingerprint
+    ? formatPublicKeyFingerprint(profile.keyFingerprint)
+    : null;
 
   return (
     <div className="partner-profile__overlay" onClick={onClose}>
@@ -49,13 +76,31 @@ export default function PartnerProfileDialog({ profile, onClose }) {
           <p>{profile.bio || 'Описание не заполнено'}</p>
         </div>
 
-        <div className="partner-profile__security">
-          <ShieldCheck size={18} />
+        <div className={`partner-profile__security is-${trustStatus}`}>
+          {trustStatus === 'changed' ? <AlertTriangle size={18} /> : <ShieldCheck size={18} />}
           <div>
-            <strong>Защищённый диалог</strong>
-            <span>Сообщения шифруются на вашем устройстве</span>
+            <strong>{trustCopy.title}</strong>
+            <span>{trustCopy.description}</span>
           </div>
         </div>
+
+        {fingerprint && (
+          <div className="partner-profile__fingerprint">
+            <span>SHA-256 отпечаток ключа</span>
+            <code>{fingerprint}</code>
+          </div>
+        )}
+
+        {fingerprint && trustStatus !== 'verified' && (
+          <button
+            className="partner-profile__verify-key"
+            type="button"
+            onClick={onVerifyKey}
+          >
+            <Check size={16} />
+            Я сверил(а) этот отпечаток
+          </button>
+        )}
 
         <button
           className="partner-profile__message"

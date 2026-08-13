@@ -147,6 +147,7 @@ export default function ChatPage({ messenger }) {
         <PartnerProfileDialog
           profile={messenger.viewingPartnerProfile}
           onClose={() => messenger.setViewingPartnerProfile(null)}
+          onVerifyKey={messenger.verifyPartnerKey}
         />
       )}
 

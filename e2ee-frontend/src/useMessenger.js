@@ -5,10 +5,16 @@ import {
   createKeyEnvelopeV2,
   decryptMessagePacket,
   fetchKeyEnvelope,
+  getPublicKeyFingerprint,
   importVerifiedPrivateKey,
   unlockKeyEnvelope,
   updateKeyEnvelope,
 } from './crypto';
+import {
+  getContactKeyTrust,
+  observeContactKey,
+  verifyContactKey,
+} from './contactKeyTrust';
 import { createSessionLifecycle } from './sessionLifecycle';
 import {
   getSessionRefreshDelay,
@@ -409,7 +415,18 @@ export function useMessenger() {
       ) {
         const data = await res.json();
         if (sessionLifecycleRef.current.isActive(sessionGeneration)) {
-          setViewingPartnerProfile(data);
+          const keyFingerprint = await getPublicKeyFingerprint(data.public_key);
+          if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return false;
+
+          setViewingPartnerProfile({
+            ...data,
+            keyFingerprint,
+            keyTrust: observeContactKey(
+              username,
+              data.username,
+              keyFingerprint,
+            ),
+          });
           return true;
         }
       }
@@ -419,6 +436,30 @@ export function useMessenger() {
         console.error('[PROFILE] Не удалось открыть профиль собеседника', error);
         showNotification('Не удалось загрузить профиль собеседника.', 'error');
       }
+      return false;
+    }
+  }
+
+  function verifyPartnerKey() {
+    const profile = viewingPartnerProfile;
+    if (!profile?.username || !profile.keyFingerprint) return false;
+
+    try {
+      const keyTrust = verifyContactKey(
+        username,
+        profile.username,
+        profile.keyFingerprint,
+      );
+      setViewingPartnerProfile((current) => (
+        current
+          ? { ...current, keyTrust }
+          : current
+      ));
+      showNotification('Отпечаток ключа отмечен как сверенный.', 'success');
+      return true;
+    } catch (error) {
+      console.error('[E2EE] Не удалось сохранить проверку ключа', error);
+      showNotification('Не удалось сохранить проверку ключа.', 'error');
       return false;
     }
   }
@@ -1527,6 +1568,16 @@ export function useMessenger() {
         throw new Error("У получателя отсутствует public_key");
       }
 
+      const keyFingerprint = await getPublicKeyFingerprint(targetData.public_key);
+      const keyTrust = getContactKeyTrust(
+        username,
+        currentTarget,
+        keyFingerprint,
+      );
+      if (keyTrust.status === 'changed') {
+        throw new Error('Ключ получателя изменился и требует повторной проверки');
+      }
+
       const targetPublicKey = await window.crypto.subtle.importKey(
         "jwk", targetData.public_key,
         { name: "ECDH", namedCurve: "P-256" },
@@ -1584,9 +1635,11 @@ export function useMessenger() {
         )));
         console.error('[sendMessageEvent] Событие не отправлено:', error);
         showNotification(
-          envelope.kind === 'message'
-            ? 'Сообщение не отправлено. Можно повторить безопасно.'
-            : 'Действие с сообщением не отправлено.',
+          error?.message === 'Ключ получателя изменился и требует повторной проверки'
+            ? 'Ключ контакта изменился. Сверьте его в профиле перед отправкой.'
+            : envelope.kind === 'message'
+              ? 'Сообщение не отправлено. Можно повторить безопасно.'
+              : 'Действие с сообщением не отправлено.',
           'error',
         );
       }
@@ -2066,6 +2119,6 @@ export function useMessenger() {
     retryMessage, editMessage, deleteMessage,
     toggleMessageReaction, sendReadReceipt, logout, switchAccount,
     changeProfileData, saveChatPreference, tryStartChat,
-    fetchAndCacheUser, inspectPartnerProfile
+    fetchAndCacheUser, inspectPartnerProfile, verifyPartnerKey
   };
 }

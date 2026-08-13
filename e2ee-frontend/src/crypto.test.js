@@ -6,6 +6,8 @@ import {
   createKeyEnvelopeV2,
   decryptKeyEnvelope,
   fetchKeyEnvelope,
+  formatPublicKeyFingerprint,
+  getPublicKeyFingerprint,
   KEY_ENVELOPE_V2_ITERATIONS,
   unlockKeyEnvelope,
   updateKeyEnvelope,
@@ -100,6 +102,43 @@ test('key envelope migration is authenticated and sends the account password', a
     password: 'account-password',
     key_envelope: keyEnvelope,
   });
+});
+
+test('a public key fingerprint is stable across JWK field order and formatted for comparison', async () => {
+  const first = await getPublicKeyFingerprint({
+    kty: 'EC',
+    crv: 'P-256',
+    x: 'public-x',
+    y: 'public-y',
+  });
+  const reordered = await getPublicKeyFingerprint({
+    y: 'public-y',
+    x: 'public-x',
+    crv: 'P-256',
+    kty: 'EC',
+    use: 'ignored-by-fingerprint',
+  });
+  const changed = await getPublicKeyFingerprint({
+    kty: 'EC',
+    crv: 'P-256',
+    x: 'different-x',
+    y: 'public-y',
+  });
+
+  assert.equal(first, reordered);
+  assert.notEqual(first, changed);
+  assert.match(formatPublicKeyFingerprint(first), /^[A-F0-9]{8}( [A-F0-9]{8}){7}$/);
+});
+
+test('fingerprinting rejects keys outside the VØIDEN ECDH P-256 contract', async () => {
+  await assert.rejects(
+    getPublicKeyFingerprint({ kty: 'RSA', n: 'not-an-ec-key' }),
+    /Недопустимый публичный E2EE-ключ/,
+  );
+  assert.throws(
+    () => formatPublicKeyFingerprint('not-a-fingerprint'),
+    /Недопустимый отпечаток публичного ключа/,
+  );
 });
 
 test('v2 uses a random salt and rejects a wrong password', async () => {
