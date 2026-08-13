@@ -11,6 +11,7 @@ import AccountCenter from '../../features/account/components/AccountCenter/Accou
 import ChatList from '../../features/chat/components/ChatList/ChatList';
 import Conversation from '../../features/chat/components/Conversation/Conversation';
 import Sidebar from '../../features/chat/components/Sidebar/Sidebar';
+import ContactsPanel from '../../features/contacts/components/ContactsPanel/ContactsPanel';
 import PartnerProfileDialog from '../../features/profile/components/PartnerProfileDialog/PartnerProfileDialog';
 
 import './ChatPage.css';
@@ -19,6 +20,7 @@ export default function ChatPage({ messenger }) {
   const [logoutConfirm, setLogoutConfirm] = useState(false);
   const [accountMenu, setAccountMenu] = useState(false);
   const [accountView, setAccountView] = useState(null);
+  const [activeSection, setActiveSection] = useState('chats');
 
   const openAccountCenter = (view) => {
     setAccountMenu(false);
@@ -26,11 +28,29 @@ export default function ChatPage({ messenger }) {
     if (view === 'sessions') messenger.loadSessions();
   };
 
+  const openChatFromContacts = async (contactUsername) => {
+    const started = await messenger.tryStartChat(contactUsername);
+    if (started) {
+      messenger.setSearchQuery('');
+      setActiveSection('chats');
+    }
+  };
+
   return (
     <main className="chat-page">
       <Sidebar
+        activeSection={activeSection}
         onSectionChange={(section) => {
-          if (section === 'chats') return;
+          if (section === 'chats') {
+            setActiveSection('chats');
+            return;
+          }
+          if (section === 'contacts') {
+            setActiveSection('contacts');
+            messenger.setSearchQuery('');
+            messenger.loadContacts();
+            return;
+          }
           const sectionNames = {
             groups: 'Группы',
             calls: 'Звонки',
@@ -178,119 +198,135 @@ export default function ChatPage({ messenger }) {
         </div>
       )}
 
-      <ChatList
-        chatPartners={messenger.chatPartners}
-        userCache={messenger.userCache}
-        activeChatUser={messenger.activeChatUser}
-        setActiveChatUser={messenger.setActiveChatUser}
-        searchQuery={messenger.searchQuery}
-        setSearchQuery={messenger.setSearchQuery}
-        searchResults={messenger.searchResults}
-        tryStartChat={messenger.tryStartChat}
-        messages={messenger.allMessages}
-        username={messenger.username}
-        unreadCounts={messenger.unreadCounts}
-        historyPartners={messenger.historyPartners}
-        chatPreferences={messenger.chatPreferences}
-      />
-
-      {messenger.activeChatUser ? (
-        <Conversation
-          key={messenger.activeChatUser}
-          messages={messenger.allMessages || []}
-          activeChatUser={messenger.activeChatUser}
-          activeChatDisplayName={
-            messenger.userCache[messenger.activeChatUser] ||
-            messenger.activeChatUser
-          }
-          username={messenger.username}
-          onOpenProfile={() =>
-            messenger.inspectPartnerProfile(messenger.activeChatUser)
-          }
-          onUnavailableAction={(feature) =>
-            messenger.showNotification(
-              `${feature} будут реализованы отдельным безопасным этапом.`,
-              'info',
-            )
-          }
-          sendMessage={(text, options) => (
-            messenger.sendMessage(
-              messenger.activeChatUser,
-              text,
-              options,
-            )
-          )}
-          sendAttachment={(file, caption, options) => (
-            messenger.sendAttachment(
-              messenger.activeChatUser,
-              file,
-              caption,
-              options,
-            )
-          )}
-          attachmentUploading={messenger.attachmentUploading}
-          attachmentDownloads={messenger.attachmentDownloads}
-          onDownloadAttachment={messenger.downloadAttachment}
-          onRetryMessage={messenger.retryMessage}
-          onEditMessage={(messageId, text) => (
-            messenger.editMessage(
-              messenger.activeChatUser,
-              messageId,
-              text,
-            )
-          )}
-          onDeleteMessage={(messageId) => (
-            messenger.deleteMessage(
-              messenger.activeChatUser,
-              messageId,
-            )
-          )}
-          onToggleReaction={(messageId, emoji) => (
-            messenger.toggleMessageReaction(
-              messenger.activeChatUser,
-              messageId,
-              emoji,
-            )
-          )}
-          hasOlderMessages={messenger.hasOlderMessages}
-          historyLoading={messenger.historyLoading}
-          onLoadOlderMessages={messenger.loadOlderMessages}
-          chatPreference={
-            messenger.chatPreferences[messenger.activeChatUser] || {}
-          }
-          preferenceSaving={Boolean(
-            messenger.chatPreferenceSaving[messenger.activeChatUser]
-          )}
-          onTogglePin={() => {
-            const preference =
-              messenger.chatPreferences[messenger.activeChatUser] || {};
-            messenger.saveChatPreference(messenger.activeChatUser, {
-              pinned: !preference.pinned,
-            });
-          }}
-          onToggleMute={() => {
-            const preference =
-              messenger.chatPreferences[messenger.activeChatUser] || {};
-            messenger.saveChatPreference(messenger.activeChatUser, {
-              muted: !preference.muted,
-            });
-          }}
-          onToggleArchive={() => {
-            const preference =
-              messenger.chatPreferences[messenger.activeChatUser] || {};
-            messenger.saveChatPreference(messenger.activeChatUser, {
-              archived: !preference.archived,
-            });
-          }}
-          contactKeyWarning={
-            messenger.contactKeyWarnings[messenger.activeChatUser] || null
-          }
+      {activeSection === 'contacts' ? (
+        <ContactsPanel
+          contacts={messenger.contacts}
+          contactsLoading={messenger.contactsLoading}
+          contactActions={messenger.contactActions}
+          searchQuery={messenger.searchQuery}
+          searchResults={messenger.searchResults}
+          setSearchQuery={messenger.setSearchQuery}
+          onAddContact={messenger.addContact}
+          onRemoveContact={messenger.removeContact}
+          onStartChat={openChatFromContacts}
         />
       ) : (
-        <div className="empty-chat">
-          <h2>Выберите чат</h2>
-          <p>Выберите собеседника слева, чтобы начать переписку</p>
-        </div>
+        <>
+          <ChatList
+            chatPartners={messenger.chatPartners}
+            userCache={messenger.userCache}
+            activeChatUser={messenger.activeChatUser}
+            setActiveChatUser={messenger.setActiveChatUser}
+            searchQuery={messenger.searchQuery}
+            setSearchQuery={messenger.setSearchQuery}
+            searchResults={messenger.searchResults}
+            tryStartChat={messenger.tryStartChat}
+            messages={messenger.allMessages}
+            username={messenger.username}
+            unreadCounts={messenger.unreadCounts}
+            historyPartners={messenger.historyPartners}
+            chatPreferences={messenger.chatPreferences}
+          />
+
+          {messenger.activeChatUser ? (
+            <Conversation
+              key={messenger.activeChatUser}
+              messages={messenger.allMessages || []}
+              activeChatUser={messenger.activeChatUser}
+              activeChatDisplayName={
+                messenger.userCache[messenger.activeChatUser] ||
+                messenger.activeChatUser
+              }
+              username={messenger.username}
+              onOpenProfile={() =>
+                messenger.inspectPartnerProfile(messenger.activeChatUser)
+              }
+              onUnavailableAction={(feature) =>
+                messenger.showNotification(
+                  `${feature} будут реализованы отдельным безопасным этапом.`,
+                  'info',
+                )
+              }
+              sendMessage={(text, options) => (
+                messenger.sendMessage(
+                  messenger.activeChatUser,
+                  text,
+                  options,
+                )
+              )}
+              sendAttachment={(file, caption, options) => (
+                messenger.sendAttachment(
+                  messenger.activeChatUser,
+                  file,
+                  caption,
+                  options,
+                )
+              )}
+              attachmentUploading={messenger.attachmentUploading}
+              attachmentDownloads={messenger.attachmentDownloads}
+              onDownloadAttachment={messenger.downloadAttachment}
+              onRetryMessage={messenger.retryMessage}
+              onEditMessage={(messageId, text) => (
+                messenger.editMessage(
+                  messenger.activeChatUser,
+                  messageId,
+                  text,
+                )
+              )}
+              onDeleteMessage={(messageId) => (
+                messenger.deleteMessage(
+                  messenger.activeChatUser,
+                  messageId,
+                )
+              )}
+              onToggleReaction={(messageId, emoji) => (
+                messenger.toggleMessageReaction(
+                  messenger.activeChatUser,
+                  messageId,
+                  emoji,
+                )
+              )}
+              hasOlderMessages={messenger.hasOlderMessages}
+              historyLoading={messenger.historyLoading}
+              onLoadOlderMessages={messenger.loadOlderMessages}
+              chatPreference={
+                messenger.chatPreferences[messenger.activeChatUser] || {}
+              }
+              preferenceSaving={Boolean(
+                messenger.chatPreferenceSaving[messenger.activeChatUser]
+              )}
+              onTogglePin={() => {
+                const preference =
+                  messenger.chatPreferences[messenger.activeChatUser] || {};
+                messenger.saveChatPreference(messenger.activeChatUser, {
+                  pinned: !preference.pinned,
+                });
+              }}
+              onToggleMute={() => {
+                const preference =
+                  messenger.chatPreferences[messenger.activeChatUser] || {};
+                messenger.saveChatPreference(messenger.activeChatUser, {
+                  muted: !preference.muted,
+                });
+              }}
+              onToggleArchive={() => {
+                const preference =
+                  messenger.chatPreferences[messenger.activeChatUser] || {};
+                messenger.saveChatPreference(messenger.activeChatUser, {
+                  archived: !preference.archived,
+                });
+              }}
+              contactKeyWarning={
+                messenger.contactKeyWarnings[messenger.activeChatUser] || null
+              }
+            />
+          ) : (
+            <div className="empty-chat">
+              <h2>Выберите чат</h2>
+              <p>Выберите собеседника слева, чтобы начать переписку</p>
+            </div>
+          )}
+        </>
       )}
 
     </main>

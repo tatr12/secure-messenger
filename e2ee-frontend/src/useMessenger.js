@@ -30,6 +30,11 @@ import {
   updateChatPreference,
 } from './chatPreferencesApi';
 import {
+  addContact as addContactRequest,
+  listContacts,
+  removeContact as removeContactRequest,
+} from './contactsApi';
+import {
   deleteEncryptedAttachment,
   fetchEncryptedAttachment,
   uploadEncryptedAttachment,
@@ -62,6 +67,15 @@ const NOTIFICATION_SOUND_URL = '/audio_2026-06-13_23-53-24.mp3';
 const DEFAULT_BIO = 'В сети СМЕРТЬ В НИЩЕТЕ';
 const HISTORY_PAGE_SIZE = 50;
 const UNREAD_HISTORY_PAGE_SIZE = 100;
+
+function sortContacts(contacts) {
+  return [...contacts].sort((first, second) => (
+    (first.display_name || first.username).localeCompare(
+      second.display_name || second.username,
+      'ru',
+    ) || first.username.localeCompare(second.username)
+  ));
+}
 
 function createEmptyE2EEKeyState() {
   return {
@@ -115,6 +129,9 @@ export function useMessenger() {
   const [contactKeyWarnings, setContactKeyWarnings] = useState({});
   const [searchQuery, setSearchQueryState] = useState('');
   const [searchResults, setSearchResults] = useState([]);
+  const [contacts, setContacts] = useState([]);
+  const [contactsLoading, setContactsLoading] = useState(false);
+  const [contactActions, setContactActions] = useState({});
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [e2eeKey, setE2EEKey] = useState(null);
@@ -307,6 +324,9 @@ export function useMessenger() {
     setAttachmentDownloads({});
     setChatPreferences({});
     setChatPreferenceSaving({});
+    setContacts([]);
+    setContactsLoading(false);
+    setContactActions({});
     setContactKeyWarnings({});
     setWsStatus('offline');
     return generation;
@@ -773,6 +793,162 @@ export function useMessenger() {
         showNotification('Не удалось сохранить профиль.', 'error');
       }
       return false;
+    }
+  }
+
+  async function loadContacts() {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return;
+
+    setContactsLoading(true);
+    try {
+      const requestContacts = () => listContacts(sessionTokenRef.current);
+      let loadedContacts;
+
+      try {
+        loadedContacts = await requestContacts();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return;
+        loadedContacts = await requestContacts();
+      }
+
+      if (!lifecycle.isActive(sessionGeneration)) return;
+      setContacts(sortContacts(loadedContacts));
+      setUserCache((current) => ({
+        ...current,
+        ...Object.fromEntries(loadedContacts.map((contact) => [
+          contact.username,
+          contact.display_name || contact.username,
+        ])),
+      }));
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Contacts] Не удалось загрузить контакты', error);
+        showNotification('Не удалось загрузить контакты.', 'error');
+      }
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setContactsLoading(false);
+      }
+    }
+  }
+
+  async function addContact(contactUsername) {
+    if (!contactUsername || contactUsername === username) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    setContactActions((current) => ({
+      ...current,
+      [contactUsername]: 'adding',
+    }));
+    try {
+      const requestAdd = () => addContactRequest(
+        sessionTokenRef.current,
+        contactUsername,
+      );
+      let contact;
+
+      try {
+        contact = await requestAdd();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        contact = await requestAdd();
+      }
+
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      setContacts((current) => sortContacts([
+        ...current.filter((item) => item.username !== contact.username),
+        contact,
+      ]));
+      setUserCache((current) => ({
+        ...current,
+        [contact.username]: contact.display_name || contact.username,
+      }));
+      showNotification(`@${contact.username} добавлен в контакты.`, 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Contacts] Не удалось добавить контакт', error);
+        showNotification(
+          error.message || 'Не удалось добавить контакт.',
+          'error',
+        );
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setContactActions((current) => {
+          const next = { ...current };
+          delete next[contactUsername];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function removeContact(contactUsername) {
+    if (!contactUsername) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    setContactActions((current) => ({
+      ...current,
+      [contactUsername]: 'removing',
+    }));
+    try {
+      const requestRemoval = () => removeContactRequest(
+        sessionTokenRef.current,
+        contactUsername,
+      );
+
+      try {
+        await requestRemoval();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        await requestRemoval();
+      }
+
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      setContacts((current) => current.filter(
+        (contact) => contact.username !== contactUsername,
+      ));
+      showNotification(`@${contactUsername} удалён из контактов.`, 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Contacts] Не удалось удалить контакт', error);
+        showNotification(
+          error.message || 'Не удалось удалить контакт.',
+          'error',
+        );
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setContactActions((current) => {
+          const next = { ...current };
+          delete next[contactUsername];
+          return next;
+        });
+      }
     }
   }
 
@@ -2450,6 +2626,9 @@ export function useMessenger() {
     setContactKeyWarnings({});
     setSearchQuery('');
     setSearchResults([]);
+    setContacts([]);
+    setContactsLoading(false);
+    setContactActions({});
     setSessions([]);
     setSessionsLoading(false);
     setE2EEKey(null);
@@ -2517,6 +2696,8 @@ export function useMessenger() {
     isProfileOpen, setIsProfileOpen,
     searchQuery, setSearchQuery,
     searchResults,
+    contacts, contactsLoading, contactActions,
+    loadContacts, addContact, removeContact,
     sessions, sessionsLoading, loadSessions, revokeDeviceSession,
     revokeOtherDeviceSessions,
     e2eeKey, rotateE2EEKey,

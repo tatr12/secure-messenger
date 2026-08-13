@@ -11,6 +11,7 @@ import './Sidebar.css';
 
 const navigationItems = [
   { id: 'chats', label: 'Чаты', icon: MessageCircle },
+  { id: 'contacts', label: 'Контакты', icon: User },
   { id: 'groups', label: 'Группы', icon: Users },
   { id: 'calls', label: 'Звонки', icon: Phone },
   { id: 'files', label: 'Файлы', icon: Folder },
