@@ -22,7 +22,12 @@ from app.key_envelopes import (
 from app.models import UserE2EEKeyTable, UserTable
 from app.repositories import UserRepository
 from app.routers import auth
-from app.schemas import KeyEnvelopeV2Schema, RegisterSchema, UpdateKeyEnvelopeSchema
+from app.schemas import (
+    KeyEnvelopeV2Schema,
+    RegisterSchema,
+    RotateE2EEKeySchema,
+    UpdateKeyEnvelopeSchema,
+)
 
 
 def encoded(value: bytes) -> str:
@@ -562,6 +567,208 @@ def test_v2_envelope_cannot_be_overwritten(monkeypatch):
     )
 
     assert payload == {"status": "already_current", "version": 2}
+
+
+def test_rotation_requires_password_and_returns_only_public_key_metadata(monkeypatch):
+    current_user = SimpleNamespace(id=1, password_hash="password-hash")
+    public_key = {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "replacement-x",
+        "y": "replacement-y",
+    }
+    data = RotateE2EEKeySchema(
+        password="valid-password",
+        public_key=public_key,
+        key_envelope=make_v2_envelope(),
+    )
+
+    monkeypatch.setattr(auth, "verify_password", lambda *_args: False)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            auth.rotate_e2ee_key(
+                data=data,
+                response=Response(),
+                current_user=current_user,
+                db=object(),
+            )
+        )
+    assert error.value.status_code == 403
+
+    replacement_key = SimpleNamespace(
+        id="b08a66f4-2b7a-49e9-a6b6-8a3a90bf9dc4",
+        public_key=public_key,
+        fingerprint=get_public_key_fingerprint(public_key),
+        status="active",
+        created_at=datetime(2026, 8, 13),
+        retired_at=None,
+        revoked_at=None,
+        encrypted_private_key="must-not-leak",
+        private_key_iv="must-not-leak",
+    )
+    retired_key = SimpleNamespace(id="7ccae564-2846-4f5b-b5c3-8fbe7a0f7b5d")
+    calls = {}
+
+    class FakeUserRepository:
+        def __init__(self, db):
+            calls["db"] = db
+
+        async def rotate_e2ee_key(self, user, next_public_key, envelope):
+            calls["user"] = user
+            calls["public_key"] = next_public_key
+            calls["envelope"] = envelope
+            return replacement_key, retired_key
+
+    monkeypatch.setattr(auth, "verify_password", lambda *_args: True)
+    monkeypatch.setattr(auth, "UserRepository", FakeUserRepository)
+    response = Response()
+    payload = asyncio.run(
+        auth.rotate_e2ee_key(
+            data=data,
+            response=response,
+            current_user=current_user,
+            db=object(),
+        )
+    )
+
+    assert calls["user"] is current_user
+    assert calls["public_key"] == public_key
+    assert calls["envelope"] == data.key_envelope
+    assert payload["active_key"]["key_id"] == replacement_key.id
+    assert payload["retired_key_id"] == retired_key.id
+    assert "encrypted_private_key" not in payload["active_key"]
+    assert "private_key_iv" not in payload["active_key"]
+    assert response.headers["Cache-Control"] == "no-store"
+
+    route = next(
+        route
+        for route in auth.router.routes
+        if route.path == "/me/e2ee-keys/rotate" and "POST" in route.methods
+    )
+    dependency_calls = {dependency.call for dependency in route.dependant.dependencies}
+    assert get_current_user in dependency_calls
+    assert "username" not in inspect.signature(auth.rotate_e2ee_key).parameters
+
+
+def test_rotation_schema_rejects_non_ecdh_public_keys():
+    with pytest.raises(ValidationError):
+        RotateE2EEKeySchema(
+            password="valid-password",
+            public_key={"kty": "RSA"},
+            key_envelope=make_v2_envelope(),
+        )
+
+
+def test_rotation_retires_current_key_and_replaces_user_pointer(monkeypatch):
+    old_public_key = {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "old-x",
+        "y": "old-y",
+    }
+    new_public_key = {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "new-x",
+        "y": "new-y",
+    }
+    user = SimpleNamespace(
+        id=1,
+        active_e2ee_key_id="7ccae564-2846-4f5b-b5c3-8fbe7a0f7b5d",
+        public_key=old_public_key,
+        encrypted_private_key="old-ciphertext",
+        private_key_iv="old-iv",
+    )
+    active_key = SimpleNamespace(
+        id=user.active_e2ee_key_id,
+        user_id=user.id,
+        fingerprint=get_public_key_fingerprint(old_public_key),
+        status="active",
+        retired_at=None,
+    )
+
+    class ScalarResult:
+        def first(self):
+            return user
+
+    class Result:
+        def scalars(self):
+            return ScalarResult()
+
+    class FakeDatabase:
+        def __init__(self):
+            self.added = []
+            self.commit_calls = 0
+
+        async def execute(self, _statement):
+            return Result()
+
+        def add(self, value):
+            self.added.append(value)
+
+        async def flush(self):
+            self.added[-1].id = "b08a66f4-2b7a-49e9-a6b6-8a3a90bf9dc4"
+
+        async def commit(self):
+            self.commit_calls += 1
+
+        async def refresh(self, _value):
+            pass
+
+    database = FakeDatabase()
+    repository = UserRepository(database)
+
+    async def get_active_key(locked_user):
+        assert locked_user is user
+        return active_key
+
+    monkeypatch.setattr(repository, "get_active_e2ee_key", get_active_key)
+    replacement_key, retired_key = asyncio.run(
+        repository.rotate_e2ee_key(user, new_public_key, make_v2_envelope())
+    )
+
+    expected_ciphertext, expected_iv = serialize_key_envelope_v2(make_v2_envelope())
+    assert retired_key is active_key
+    assert active_key.status == "retired"
+    assert active_key.retired_at is not None
+    assert replacement_key.status == "active"
+    assert replacement_key.user_id == user.id
+    assert replacement_key.public_key == new_public_key
+    assert replacement_key.fingerprint == get_public_key_fingerprint(new_public_key)
+    assert user.active_e2ee_key_id == replacement_key.id
+    assert user.public_key == new_public_key
+    assert user.encrypted_private_key == expected_ciphertext
+    assert user.private_key_iv == expected_iv
+    assert database.commit_calls == 1
+
+
+def test_rotation_rejects_reusing_the_active_public_key(monkeypatch):
+    public_key = {"kty": "EC", "crv": "P-256", "x": "same-x", "y": "same-y"}
+    user = SimpleNamespace(id=1)
+    active_key = SimpleNamespace(
+        fingerprint=get_public_key_fingerprint(public_key),
+    )
+
+    class ScalarResult:
+        def first(self):
+            return user
+
+    class Result:
+        def scalars(self):
+            return ScalarResult()
+
+    class FakeDatabase:
+        async def execute(self, _statement):
+            return Result()
+
+    repository = UserRepository(FakeDatabase())
+
+    async def get_active_key(_locked_user):
+        return active_key
+
+    monkeypatch.setattr(repository, "get_active_e2ee_key", get_active_key)
+    with pytest.raises(ValueError, match="must differ"):
+        asyncio.run(repository.rotate_e2ee_key(user, public_key, make_v2_envelope()))
 
 
 def test_missing_bearer_token_returns_unauthorized():

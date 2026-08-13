@@ -15,10 +15,12 @@ from app.key_envelopes import deserialize_key_envelope, is_key_envelope_v2
 from app.message_protocol import serialize_message
 from app.repositories import MessageRepository, SessionRepository, UserRepository
 from app.schemas import (
+    E2EEKeyRotationResponseSchema,
     KeyEnvelopeResponseSchema,
     PublicE2EEKeySchema,
     PublicUserSchema,
     RegisterSchema,
+    RotateE2EEKeySchema,
     SessionResponseSchema,
     UpdateKeyEnvelopeSchema,
     UpdateProfileSchema,
@@ -475,6 +477,38 @@ async def update_key_envelope(
     repo = UserRepository(db)
     await repo.update_key_envelope(current_user, data.key_envelope)
     return {"status": "migrated", "version": 2}
+
+
+@router.post(
+    "/me/e2ee-keys/rotate",
+    response_model=E2EEKeyRotationResponseSchema,
+)
+async def rotate_e2ee_key(
+    data: RotateE2EEKeySchema,
+    response: Response,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Install a new client-generated identity key and retain the old one for history."""
+    response.headers["Cache-Control"] = "no-store"
+    if not verify_password(data.password, current_user.password_hash):
+        raise HTTPException(status_code=403, detail="Invalid credentials")
+
+    try:
+        active_key, retired_key = await UserRepository(db).rotate_e2ee_key(
+            current_user,
+            data.public_key,
+            data.key_envelope,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+    return {
+        "active_key": _public_e2ee_key_payload(active_key),
+        "retired_key_id": retired_key.id,
+    }
 
 
 @router.get(

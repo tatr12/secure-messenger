@@ -109,6 +109,55 @@ class UserRepository:
         await self.db.refresh(user)
         return user
 
+    async def rotate_e2ee_key(
+        self,
+        user: UserTable,
+        public_key: dict,
+        envelope: KeyEnvelopeV2Schema,
+    ) -> tuple[UserE2EEKeyTable, UserE2EEKeyTable]:
+        """Atomically retire the active key and install a distinct replacement."""
+        fingerprint = get_public_key_fingerprint(public_key)
+        if fingerprint is None:
+            raise ValueError("Invalid E2EE public key")
+
+        locked_user_stmt = (
+            select(UserTable).where(UserTable.id == user.id).with_for_update()
+        )
+        locked_user_result = await self.db.execute(locked_user_stmt)
+        locked_user = locked_user_result.scalars().first()
+        if locked_user is None:
+            raise RuntimeError("Authenticated user no longer exists")
+
+        active_key = await self.get_active_e2ee_key(locked_user)
+        if active_key is None:
+            raise RuntimeError("Active E2EE key record is missing")
+        if hmac.compare_digest(active_key.fingerprint or "", fingerprint):
+            raise ValueError("Replacement E2EE key must differ from the active key")
+
+        encrypted_private_key, private_key_iv = serialize_key_envelope_v2(envelope)
+        replacement_key = UserE2EEKeyTable(
+            user_id=locked_user.id,
+            public_key=public_key,
+            fingerprint=fingerprint,
+            encrypted_private_key=encrypted_private_key,
+            private_key_iv=private_key_iv,
+            status="active",
+        )
+        self.db.add(replacement_key)
+        await self.db.flush()
+
+        now = datetime.now(UTC).replace(tzinfo=None)
+        active_key.status = "retired"
+        active_key.retired_at = now
+        locked_user.active_e2ee_key_id = replacement_key.id
+        locked_user.public_key = public_key
+        locked_user.encrypted_private_key = encrypted_private_key
+        locked_user.private_key_iv = private_key_iv
+        await self.db.commit()
+        await self.db.refresh(locked_user)
+        await self.db.refresh(replacement_key)
+        return replacement_key, active_key
+
     async def get_active_e2ee_key(
         self,
         user: UserTable,

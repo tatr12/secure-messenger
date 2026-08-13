@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
+from app.e2ee_keys import get_public_key_fingerprint
+
 
 class KeyEnvelopeKdfV2Schema(BaseModel):
     name: Literal["PBKDF2"]
@@ -136,6 +138,24 @@ class KeyEnvelopeResponseSchema(BaseModel):
 class UpdateKeyEnvelopeSchema(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     key_envelope: KeyEnvelopeV2Schema
+
+
+class RotateE2EEKeySchema(BaseModel):
+    password: str = Field(min_length=8, max_length=128)
+    public_key: dict
+    key_envelope: KeyEnvelopeV2Schema
+
+    @field_validator("public_key")
+    @classmethod
+    def validate_public_key(cls, value: dict) -> dict:
+        if get_public_key_fingerprint(value) is None:
+            raise ValueError("public_key must be an ECDH P-256 JWK")
+        return value
+
+
+class E2EEKeyRotationResponseSchema(BaseModel):
+    active_key: PublicE2EEKeySchema
+    retired_key_id: str
 
 
 class SessionResponseSchema(BaseModel):
