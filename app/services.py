@@ -41,10 +41,7 @@ class ConnectionManager:
             except Exception:
                 logger.info("Previous WebSocket was already closed")
 
-        print(
-            f"[SOCKET CONNECT] user={username} active={list(self.active_connections.keys())}",
-            flush=True,
-        )
+        logger.debug("WebSocket connection accepted")
 
     def disconnect(
         self,
@@ -62,16 +59,13 @@ class ConnectionManager:
             return
 
         if websocket is not None and current_websocket is not websocket:
-            logger.info(
-                f"[SocketManager] Старое соединение {username} закрыто, "
-                "текущее соединение оставлено активным"
-            )
+            logger.debug("Stale WebSocket disconnect ignored")
             return
 
         del user_connections[connection_id]
         if not user_connections:
             del self.active_connections[username]
-        logger.info(f"[SocketManager] Соединение {username}/{connection_id} удалено")
+        logger.debug("WebSocket connection removed")
 
     def has_connections(self, username: str) -> bool:
         return bool(self.active_connections.get(username))
@@ -96,8 +90,9 @@ class ConnectionManager:
 
     async def send_personal_message(self, message: dict, username: str):
         user_connections = self.active_connections.get(username, {})
-        logger.info(
-            f"[SocketManager] Trying to send message to {username}, connected users: {list(self.active_connections.keys())}, connections={len(user_connections)}"
+        logger.debug(
+            "Delivering WebSocket packet to %d connection(s)",
+            len(user_connections),
         )
         if user_connections:
             delivered = False
@@ -106,19 +101,17 @@ class ConnectionManager:
                 try:
                     await websocket.send_json(message)
                     delivered = True
-                except Exception as error:
-                    logger.error(f"Ошибка отправки {username}: {error}")
+                except Exception:
+                    logger.warning("WebSocket delivery failed", exc_info=True)
                     failed_connections.append((connection_id, websocket))
 
             for connection_id, websocket in failed_connections:
                 self.disconnect(username, connection_id, websocket)
 
             if delivered:
-                logger.info(f"[SocketManager] Message sent to {username}")
+                logger.debug("WebSocket packet delivered")
         else:
-            logger.warning(
-                f"[SocketManager] User {username} not in active connections!"
-            )
+            logger.debug("No active WebSocket connection for message recipient")
 
 
 async def generate_verification_token() -> str:

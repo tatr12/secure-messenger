@@ -117,8 +117,8 @@ async def register(data: RegisterSchema, db: AsyncSession = Depends(get_db)):
         # Send verification email
         try:
             await send_verification_email(data.email, token)
-        except Exception as e:
-            print(f"[WARN] Failed to send verification email to {data.email}: {str(e)}")
+        except Exception:
+            logger.warning("Verification email delivery failed", exc_info=True)
             # Continue anyway - token is stored in Redis and user can verify manually
 
         return JSONResponse(
@@ -128,11 +128,9 @@ async def register(data: RegisterSchema, db: AsyncSession = Depends(get_db)):
                 "message": "Registration successful. Check your email for verification link.",
             },
         )
-    except Exception as e:
-        print(f"[ERROR] Registration failed for {data.username}: {str(e)}")
-        return JSONResponse(
-            status_code=500, content={"detail": f"Registration failed: {str(e)}"}
-        )
+    except Exception:
+        logger.exception("Registration failed")
+        return JSONResponse(status_code=500, content={"detail": "Registration failed"})
 
 
 @router.get("/verify")
@@ -156,10 +154,9 @@ async def verify_email(
 
         await repo.verify_user(user.username)
         return {"status": "success", "message": "Email verified successfully"}
-    except Exception as e:
-        return JSONResponse(
-            status_code=500, content={"error": f"Verification failed: {str(e)}"}
-        )
+    except Exception:
+        logger.exception("Email verification failed")
+        return JSONResponse(status_code=500, content={"error": "Verification failed"})
 
 
 @router.post("/login")

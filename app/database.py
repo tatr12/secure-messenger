@@ -1,8 +1,12 @@
+import logging
+
 import redis.asyncio as aioredis
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 engine = create_async_engine(settings.DATABASE_URL, echo=False)
 AsyncSessionLocal = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
@@ -55,16 +59,12 @@ class RedisManager:
                     continue
 
                 recipient = packet.get("to")
-
-                print(
-                    f"[REDIS ROUTER] packet={packet} recipient={recipient} active={list(socket_manager.active_connections.keys())}",
-                    flush=True,
-                )
+                logger.debug("Redis routing packet type=%s", packet.get("type"))
 
                 if recipient:
                     await socket_manager.send_personal_message(packet, recipient)
-            except Exception as e:
-                print(f"[Redis listener] ошибка: {e}")
+            except Exception:
+                logger.exception("Redis routing listener failed to process a packet")
 
 
 redis_mgr = RedisManager()

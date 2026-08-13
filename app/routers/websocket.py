@@ -80,18 +80,12 @@ async def websocket_endpoint(
                     await websocket.close(code=1008, reason="Session revoked")
                     break
 
-                print(
-                    f"[WS RECEIVE] from={username} bytes={len(text_data)}",
-                    flush=True,
-                )
+                logger.debug("WebSocket frame received bytes=%d", len(text_data))
 
                 data = json.loads(text_data)
-
-                print(
-                    f"[WS PACKET] from={username} to={data.get('to')} "
-                    f"type={data.get('type', 'message')} "
-                    f"has_ciphertext={bool(data.get('ciphertext'))}",
-                    flush=True,
+                logger.debug(
+                    "WebSocket packet received type=%s",
+                    data.get("type", "message"),
                 )
 
                 if data.get("type") == "read_receipt":
@@ -110,7 +104,7 @@ async def websocket_endpoint(
                 elif data.get("type") == "delivery_receipt":
                     message_id = data.get("message_id")
                     if not isinstance(message_id, int):
-                        logger.warning(f"[{username}] invalid delivery receipt")
+                        logger.warning("Invalid WebSocket delivery receipt")
                         continue
 
                     delivered_message = await repo.mark_as_delivered(
@@ -119,7 +113,7 @@ async def websocket_endpoint(
                     )
                     if delivered_message is None:
                         logger.warning(
-                            f"[{username}] delivery receipt does not match message"
+                            "WebSocket delivery receipt did not match a message"
                         )
                         continue
 
@@ -144,7 +138,7 @@ async def websocket_endpoint(
                         else str(uuid4())
                     )
                     if not client_id or len(client_id) > 64:
-                        logger.warning(f"[{username}] invalid client message id")
+                        logger.warning("Invalid WebSocket client message identifier")
                         continue
                     created_at = datetime.now(UTC).replace(tzinfo=None)
                     db_msg = MessageTable(
@@ -173,8 +167,8 @@ async def websocket_endpoint(
                                 "duplicate": not created,
                             }
                         )
-                    except Exception as error:
-                        logger.warning(f"[{username}] message ack failed: {error}")
+                    except Exception:
+                        logger.warning("WebSocket message acknowledgement failed")
                     await redis_mgr.publish_message("messenger_routing", packet)
 
             except WebSocketDisconnect:
@@ -183,10 +177,10 @@ async def websocket_endpoint(
                 await websocket.close(code=1008, reason="Access token expired")
                 break
             except json.JSONDecodeError:
-                logger.warning(f"[{username}] невалидный JSON")
+                logger.warning("Invalid WebSocket JSON payload")
                 continue
-            except Exception as e:
-                logger.error(f"[{username}] ошибка: {e}", exc_info=True)
+            except Exception:
+                logger.exception("WebSocket request processing failed")
                 continue
 
     finally:
@@ -194,9 +188,6 @@ async def websocket_endpoint(
 
         if not socket_manager.has_connections(username):
             await redis_mgr.set_offline(username)
-            logger.info(f"[{username}] отключился")
+            logger.info("WebSocket connection closed")
         else:
-            logger.info(
-                f"[{username}] старый WebSocket закрыт, "
-                "новое соединение продолжает работать"
-            )
+            logger.info("WebSocket connection replaced by an active session")

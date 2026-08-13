@@ -1,14 +1,18 @@
 import asyncio
 import json
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from contextlib import asynccontextmanager
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.config import settings
 from app.database import engine, Base, redis_mgr
 from app.services import socket_manager
 from app.routers import attachments, auth, chat_preferences, websocket
+
+logger = logging.getLogger(__name__)
 
 
 # Фоновый слушатель Pub/Sub Redis (перенесен в глобальный цикл)
@@ -34,18 +38,21 @@ async def lifespan(app: FastAPI):
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
-            print("🤖 [SYSTEM] Успешное подключение к PostgreSQL!")
+            logger.info("PostgreSQL connection established")
             break
         except Exception:
             retries -= 1
-            print(f"⏳ [SYSTEM] База данных еще не готова... Попыток: {retries}")
+            logger.warning(
+                "PostgreSQL is not ready; retries remaining=%d",
+                retries,
+            )
             await asyncio.sleep(2)
 
     # Запуск Redis
     redis_mgr.connect()
     pubsub_task = asyncio.create_task(redis_mgr.subscribe_and_route())
 
-    print("🤖 [SYSTEM] Архитектура бэкенда успешно развернута.")
+    logger.info("Backend startup complete")
     yield
     pubsub_task.cancel()
 
