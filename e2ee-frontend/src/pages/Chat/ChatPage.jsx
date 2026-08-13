@@ -138,6 +138,7 @@ export default function ChatPage({ messenger }) {
           onClose={() => setAccountView(null)}
           onLoadSessions={messenger.loadSessions}
           onRevokeSession={messenger.revokeDeviceSession}
+          onRevokeOtherSessions={messenger.revokeOtherDeviceSessions}
           onSaveProfile={messenger.changeProfileData}
         />
       )}

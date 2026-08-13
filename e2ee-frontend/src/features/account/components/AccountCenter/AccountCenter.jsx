@@ -73,6 +73,7 @@ export default function AccountCenter({
   onClose,
   onLoadSessions,
   onRevokeSession,
+  onRevokeOtherSessions,
   onSaveProfile,
 }) {
   const [activeView, setActiveView] = useState(initialView);
@@ -80,7 +81,10 @@ export default function AccountCenter({
   const [draftBio, setDraftBio] = useState(profile.bio || '');
   const [savingProfile, setSavingProfile] = useState(false);
   const [revokingSessionId, setRevokingSessionId] = useState(null);
+  const [confirmRevokeOthers, setConfirmRevokeOthers] = useState(false);
+  const [revokingOthers, setRevokingOthers] = useState(false);
   const details = viewDetails[activeView];
+  const hasOtherSessions = sessions.some((session) => !session.current);
 
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -117,6 +121,18 @@ export default function AccountCenter({
       await onRevokeSession(sessionId);
     } finally {
       setRevokingSessionId(null);
+    }
+  };
+
+  const handleRevokeOthers = async () => {
+    if (revokingOthers) return;
+
+    setRevokingOthers(true);
+    try {
+      const revoked = await onRevokeOtherSessions();
+      if (revoked) setConfirmRevokeOthers(false);
+    } finally {
+      setRevokingOthers(false);
     }
   };
 
@@ -316,6 +332,49 @@ export default function AccountCenter({
                     )}
                   </article>
                 ))}
+
+              {!sessionsLoading && hasOtherSessions && (
+                <section className="account-sessions__security-action">
+                  <div>
+                    <strong>Завершить другие сессии</strong>
+                    <p>Вы останетесь в VØIDEN на этом устройстве.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRevokeOthers(true)}
+                  >
+                    Завершить все
+                  </button>
+                </section>
+              )}
+            </div>
+          )}
+
+          {confirmRevokeOthers && (
+            <div className="account-session-confirm" role="alertdialog">
+              <div>
+                <strong>Завершить все другие сессии?</strong>
+                <p>
+                  На других устройствах потребуется войти в аккаунт снова.
+                </p>
+              </div>
+              <div className="account-session-confirm__actions">
+                <button
+                  type="button"
+                  onClick={() => setConfirmRevokeOthers(false)}
+                  disabled={revokingOthers}
+                >
+                  Отмена
+                </button>
+                <button
+                  className="account-session-confirm__danger"
+                  type="button"
+                  onClick={handleRevokeOthers}
+                  disabled={revokingOthers}
+                >
+                  {revokingOthers ? 'Завершение…' : 'Завершить все'}
+                </button>
+              </div>
             </div>
           )}
         </div>

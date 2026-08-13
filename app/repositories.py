@@ -471,6 +471,33 @@ class SessionRepository:
             return None
         return await self.revoke_session(session)
 
+    async def revoke_other_active_sessions(
+        self,
+        user_id: int,
+        current_session_id: str,
+    ) -> list[str]:
+        now = datetime.now(UTC)
+        stmt = (
+            select(AuthSessionTable)
+            .where(
+                AuthSessionTable.user_id == user_id,
+                AuthSessionTable.id != current_session_id,
+                AuthSessionTable.revoked_at.is_(None),
+                AuthSessionTable.expires_at > now,
+            )
+            .with_for_update()
+        )
+        result = await self.db.execute(stmt)
+        sessions = list(result.scalars().all())
+
+        for session in sessions:
+            session.revoked_at = now
+
+        if sessions:
+            await self.db.commit()
+
+        return [session.id for session in sessions]
+
     async def list_active(self, user_id: int) -> list[AuthSessionTable]:
         now = datetime.now(UTC)
         stmt = (

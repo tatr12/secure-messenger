@@ -330,6 +330,24 @@ async def revoke_session(
     response.status_code = 204
 
 
+@router.post("/sessions/revoke-others")
+async def revoke_other_sessions(
+    current_auth: AuthContext = Depends(get_current_auth),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_auth.session is None:
+        raise HTTPException(status_code=401, detail="Active session required")
+
+    revoked_session_ids = await SessionRepository(db).revoke_other_active_sessions(
+        current_auth.user.id,
+        current_auth.session.id,
+    )
+    for session_id in revoked_session_ids:
+        await _publish_session_revocation(session_id)
+
+    return {"revoked_session_ids": revoked_session_ids}
+
+
 @router.get(
     "/me/key-envelope",
     response_model=KeyEnvelopeResponseSchema,

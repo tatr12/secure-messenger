@@ -12,7 +12,10 @@ import {
 import { createSessionLifecycle } from './sessionLifecycle';
 import {
   getSessionRefreshDelay,
+  listActiveSessions,
   refreshSession,
+  revokeDeviceSession as revokeDeviceSessionRequest,
+  revokeOtherSessions,
   revokeSession,
 } from './sessionApi';
 import { updateProfile } from './profileApi';
@@ -576,23 +579,20 @@ export function useMessenger() {
 
     setSessionsLoading(true);
     try {
-      const requestSessions = () => fetch('/sessions', {
-        headers: { Authorization: `Bearer ${sessionTokenRef.current}` },
-        cache: 'no-store',
-      });
-      let response = await requestSessions();
+      const requestSessions = () => listActiveSessions(sessionTokenRef.current);
+      let data;
 
-      if (response.status === 401 && lifecycle.isActive(sessionGeneration)) {
+      try {
+        data = await requestSessions();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
         await refreshAccessToken(username, sessionGeneration);
         if (!lifecycle.isActive(sessionGeneration)) return;
-        response = await requestSessions();
+        data = await requestSessions();
       }
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const data = await response.json();
       if (lifecycle.isActive(sessionGeneration)) {
         setSessions(data);
       }
@@ -614,13 +614,7 @@ export function useMessenger() {
     if (!lifecycle.isActive(sessionGeneration)) return false;
 
     try {
-      const response = await fetch(`/sessions/${encodeURIComponent(sessionId)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${sessionTokenRef.current}` },
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
+      await revokeDeviceSessionRequest(sessionTokenRef.current, sessionId);
       if (lifecycle.isActive(sessionGeneration)) {
         setSessions((current) => current.filter((item) => item.id !== sessionId));
         showNotification('Сессия на устройстве завершена.', 'success');
@@ -630,6 +624,35 @@ export function useMessenger() {
       if (lifecycle.isActive(sessionGeneration)) {
         console.error('[AUTH] Не удалось завершить сессию', error);
         showNotification('Не удалось завершить выбранную сессию.', 'error');
+      }
+      return false;
+    }
+  }
+
+  async function revokeOtherDeviceSessions() {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    try {
+      const revokedSessionIds = await revokeOtherSessions(sessionTokenRef.current);
+      if (lifecycle.isActive(sessionGeneration)) {
+        const revokedSessionIdSet = new Set(revokedSessionIds);
+        setSessions((current) => current.filter(
+          (item) => item.current || !revokedSessionIdSet.has(item.id),
+        ));
+        showNotification(
+          revokedSessionIds.length > 0
+            ? 'Все другие сессии завершены.'
+            : 'Других активных сессий нет.',
+          'success',
+        );
+      }
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[AUTH] Не удалось завершить другие сессии', error);
+        showNotification('Не удалось завершить другие сессии.', 'error');
       }
       return false;
     }
@@ -2036,6 +2059,7 @@ export function useMessenger() {
     searchQuery, setSearchQuery,
     searchResults,
     sessions, sessionsLoading, loadSessions, revokeDeviceSession,
+    revokeOtherDeviceSessions,
     viewingPartnerProfile, setViewingPartnerProfile,
     toasts, showNotification, dismissToast, // Выводим управление пушами наружу
     handleAuth, sendMessage, sendAttachment, downloadAttachment,
