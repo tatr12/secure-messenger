@@ -3,7 +3,7 @@ import json
 import logging
 import time
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +12,7 @@ from app.database import get_db, redis_mgr
 from app.dependencies import authenticate_access_token
 from app.message_protocol import serialize_message, serialize_timestamp
 from app.models import MessageTable
-from app.repositories import MessageRepository, SessionRepository
+from app.repositories import MessageRepository, SessionRepository, UserRepository
 from app.services import socket_manager
 
 router = APIRouter(tags=["Websocket Router"])
@@ -21,6 +21,78 @@ logger = logging.getLogger(__name__)
 
 WEBSOCKET_PROTOCOL = "voiden"
 WEBSOCKET_AUTH_PREFIX = "voiden.auth."
+
+
+class MessageProtocolError(ValueError):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def _parse_key_id(value: object, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise MessageProtocolError(f"invalid-{field_name}")
+    try:
+        return str(UUID(value))
+    except ValueError as error:
+        raise MessageProtocolError(f"invalid-{field_name}") from error
+
+
+async def resolve_message_key_metadata(
+    data: dict,
+    sender_user,
+    users: UserRepository,
+) -> tuple[int, str | None, str | None]:
+    """Validate v2 identity-key references while retaining v1 compatibility."""
+    protocol_version = data.get("version", 1)
+    if type(protocol_version) is not int or protocol_version not in {1, 2}:
+        raise MessageProtocolError("unsupported-message-version")
+
+    has_key_metadata = "sender_key_id" in data or "recipient_key_id" in data
+    if protocol_version == 1:
+        if has_key_metadata:
+            raise MessageProtocolError("v1-message-cannot-reference-keys")
+        return 1, None, None
+
+    sender_key_id = _parse_key_id(data.get("sender_key_id"), "sender-key-id")
+    recipient_key_id = _parse_key_id(
+        data.get("recipient_key_id"),
+        "recipient-key-id",
+    )
+    recipient_username = data.get("to")
+    if not isinstance(recipient_username, str) or not recipient_username:
+        raise MessageProtocolError("invalid-recipient")
+
+    sender_key = await users.get_active_e2ee_key(sender_user)
+    if sender_key is None or sender_key.id != sender_key_id:
+        raise MessageProtocolError("sender-key-is-not-active")
+
+    recipient = await users.get_by_username(recipient_username)
+    if recipient is None or not recipient.is_active:
+        raise MessageProtocolError("recipient-not-available")
+
+    recipient_key = await users.get_active_e2ee_key(recipient)
+    if recipient_key is None or recipient_key.id != recipient_key_id:
+        raise MessageProtocolError("recipient-key-is-not-active")
+
+    return 2, sender_key_id, recipient_key_id
+
+
+async def _send_message_rejection(
+    websocket: WebSocket,
+    client_id: str,
+    code: str,
+) -> None:
+    try:
+        await websocket.send_json(
+            {
+                "type": "message_rejected",
+                "client_id": client_id,
+                "code": code,
+            }
+        )
+    except Exception:
+        logger.warning("WebSocket message rejection notification failed")
 
 
 def get_websocket_credentials(websocket: WebSocket) -> tuple[str | None, str | None]:
@@ -59,6 +131,7 @@ async def websocket_endpoint(
     )
     await redis_mgr.set_online(username)
     repo = MessageRepository(db)
+    users = UserRepository(db)
 
     try:
         while True:
@@ -140,6 +213,27 @@ async def websocket_endpoint(
                     if not client_id or len(client_id) > 64:
                         logger.warning("Invalid WebSocket client message identifier")
                         continue
+                    try:
+                        (
+                            protocol_version,
+                            sender_key_id,
+                            recipient_key_id,
+                        ) = await resolve_message_key_metadata(
+                            data,
+                            context.user,
+                            users,
+                        )
+                    except MessageProtocolError as error:
+                        logger.warning(
+                            "Rejected WebSocket message packet code=%s",
+                            error.code,
+                        )
+                        await _send_message_rejection(
+                            websocket,
+                            client_id,
+                            error.code,
+                        )
+                        continue
                     created_at = datetime.now(UTC).replace(tzinfo=None)
                     db_msg = MessageTable(
                         sender=username,
@@ -147,6 +241,9 @@ async def websocket_endpoint(
                         client_message_id=client_id,
                         ciphertext=data.get("ciphertext"),
                         iv=data.get("iv"),
+                        protocol_version=protocol_version,
+                        sender_key_id=sender_key_id,
+                        recipient_key_id=recipient_key_id,
                         time_str=created_at.strftime("%H:%M"),
                         status="sent",
                         created_at=created_at,
@@ -156,17 +253,20 @@ async def websocket_endpoint(
                         "type": "message",
                         **serialize_message(db_msg),
                     }
+                    acknowledgement = {
+                        "type": "message_ack",
+                        "client_id": client_id,
+                        "message_id": db_msg.id,
+                        "status": "sent",
+                        "created_at": serialize_timestamp(db_msg.created_at),
+                        "duplicate": not created,
+                        "version": db_msg.protocol_version,
+                    }
+                    if db_msg.protocol_version == 2:
+                        acknowledgement["sender_key_id"] = db_msg.sender_key_id
+                        acknowledgement["recipient_key_id"] = db_msg.recipient_key_id
                     try:
-                        await websocket.send_json(
-                            {
-                                "type": "message_ack",
-                                "client_id": client_id,
-                                "message_id": db_msg.id,
-                                "status": "sent",
-                                "created_at": serialize_timestamp(db_msg.created_at),
-                                "duplicate": not created,
-                            }
-                        )
+                        await websocket.send_json(acknowledgement)
                     except Exception:
                         logger.warning("WebSocket message acknowledgement failed")
                     await redis_mgr.publish_message("messenger_routing", packet)
