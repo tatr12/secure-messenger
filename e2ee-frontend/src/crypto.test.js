@@ -11,10 +11,12 @@ import {
   fetchPublicE2EEKey,
   fetchKeyEnvelopes,
   formatPublicKeyFingerprint,
+  generateE2EEKeyMaterial,
   getMessageKeyReferences,
   getPublicKeyFingerprint,
   KEY_ENVELOPE_V2_ITERATIONS,
   unlockKeyEnvelope,
+  rotateE2EEKey,
   updateKeyEnvelope,
 } from './crypto.js';
 
@@ -257,6 +259,64 @@ test('key envelope migration is authenticated and sends the account password', a
     password: 'account-password',
     key_envelope: keyEnvelope,
   });
+});
+
+test('E2EE key rotation sends only an encrypted envelope and validates the result', async (t) => {
+  const keyId = 'b08a66f4-2b7a-49e9-a6b6-8a3a90bf9dc4';
+  const retiredKeyId = '7ccae564-2846-4f5b-b5c3-8fbe7a0f7b5d';
+  const publicKey = { kty: 'EC', crv: 'P-256', x: 'replacement-x', y: 'replacement-y' };
+  const keyEnvelope = { version: 2 };
+  let request;
+  mockFetch(t, async (url, options) => {
+    request = { url, options };
+    return {
+      ok: true,
+      async json() {
+        return {
+          active_key: {
+            key_id: keyId,
+            status: 'active',
+            public_key: publicKey,
+          },
+          retired_key_id: retiredKeyId,
+        };
+      },
+    };
+  });
+
+  const rotation = await rotateE2EEKey(
+    'session-token',
+    'account-password',
+    publicKey,
+    keyEnvelope,
+  );
+
+  assert.equal(request.url, '/me/e2ee-keys/rotate');
+  assert.equal(request.options.method, 'POST');
+  assert.equal(request.options.cache, 'no-store');
+  assert.equal(request.options.headers.Authorization, 'Bearer session-token');
+  assert.deepEqual(JSON.parse(request.options.body), {
+    password: 'account-password',
+    public_key: publicKey,
+    key_envelope: keyEnvelope,
+  });
+  assert.equal(rotation.activeKey.key_id, keyId);
+  assert.equal(rotation.retiredKeyId, retiredKeyId);
+});
+
+test('new client E2EE material is non-extractable after its envelope is created', async () => {
+  const material = await generateE2EEKeyMaterial('account-password');
+  const privateKeyPkcs8 = await decryptKeyEnvelope(
+    material.keyEnvelope,
+    'account-password',
+    'alice',
+  );
+
+  assert.equal(material.publicKey.kty, 'EC');
+  assert.equal(material.publicKey.crv, 'P-256');
+  assert.ok(privateKeyPkcs8.byteLength > 0);
+  await assert.rejects(globalThis.crypto.subtle.exportKey('pkcs8', material.privateKey));
+  new Uint8Array(privateKeyPkcs8).fill(0);
 });
 
 test('a public key fingerprint is stable across JWK field order and formatted for comparison', async () => {

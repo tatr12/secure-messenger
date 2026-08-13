@@ -1,15 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   arrayBufferToBase64,
-  createKeyEnvelopeV2,
   decryptMessagePacket,
   fetchActivePublicE2EEKey,
   fetchKeyEnvelope,
   fetchKeyEnvelopes,
   fetchPublicE2EEKey,
+  generateE2EEKeyMaterial,
   getMessageKeyReferences,
   getPublicKeyFingerprint,
-  importVerifiedPrivateKey,
+  rotateE2EEKey as rotateE2EEKeyRequest,
   unlockKeyEnvelope,
   updateKeyEnvelope,
 } from './crypto';
@@ -117,6 +117,7 @@ export function useMessenger() {
   const [searchResults, setSearchResults] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [e2eeKey, setE2EEKey] = useState(null);
 
   // Новый стейт для хранения кастомных пуш-уведомлений
   const [toasts, setToasts] = useState([]);
@@ -198,6 +199,11 @@ export function useMessenger() {
       privateKey: activeKey.privateKey,
       privateKeys,
     };
+    setE2EEKey({
+      keyId: activeKey.keyId,
+      publicKey: activeKey.publicKey,
+      status: 'active',
+    });
   }
 
   async function unlockSessionKeyring(keyEnvelopes, accountPassword, accountUsername) {
@@ -770,6 +776,69 @@ export function useMessenger() {
     }
   }
 
+  async function rotateE2EEKey(accountPassword) {
+    if (!accountPassword) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (
+      !lifecycle.isActive(sessionGeneration) ||
+      !sessionTokenRef.current ||
+      !myKeysRef.current.privateKey ||
+      !myKeysRef.current.keyId
+    ) return false;
+
+    try {
+      const keyMaterial = await generateE2EEKeyMaterial(accountPassword);
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      const requestRotation = () => rotateE2EEKeyRequest(
+        sessionTokenRef.current,
+        accountPassword,
+        keyMaterial.publicKey,
+        keyMaterial.keyEnvelope,
+      );
+      let rotation;
+
+      try {
+        rotation = await requestRotation();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        rotation = await requestRotation();
+      }
+
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      const privateKeys = new Map(myKeysRef.current.privateKeys);
+      privateKeys.set(rotation.activeKey.key_id, keyMaterial.privateKey);
+      setUnlockedKeyring({
+        activeKey: {
+          keyId: rotation.activeKey.key_id,
+          publicKey: rotation.activeKey.public_key,
+          privateKey: keyMaterial.privateKey,
+        },
+        privateKeys,
+      });
+      showNotification(
+        'E2EE-ключ обновлён. Предыдущий ключ сохранён для истории.',
+        'success',
+      );
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[E2EE] Не удалось обновить ключ', error);
+        showNotification(
+          error.message || 'Не удалось обновить E2EE-ключ.',
+          'error',
+        );
+      }
+      return false;
+    }
+  }
+
   async function saveChatPreference(partner, updates) {
     if (!partner || Object.keys(updates).length === 0) return false;
 
@@ -1322,30 +1391,11 @@ export function useMessenger() {
         return;
       }
       try {
-        // Генерация криптографических ключей ECDH
-        const generatedKeys = await window.crypto.subtle.generateKey(
-          { name: "ECDH", namedCurve: "P-256" },
-          true,
-          ["deriveBits", "deriveKey"]
-        );
-
-        // Экспорт публичного ключа в формат JWK
-        const publicKeyJwk = await window.crypto.subtle.exportKey("jwk", generatedKeys.publicKey);
-
-        // Экспорт частного ключа в PKCS8
-        const privateKeyPkcs8 = await window.crypto.subtle.exportKey("pkcs8", generatedKeys.privateKey);
-        let keyEnvelope;
-        let sessionPrivateKey;
-
-        try {
-          keyEnvelope = await createKeyEnvelopeV2(privateKeyPkcs8, password);
-          sessionPrivateKey = await importVerifiedPrivateKey(
-            privateKeyPkcs8,
-            publicKeyJwk
-          );
-        } finally {
-          new Uint8Array(privateKeyPkcs8).fill(0);
-        }
+        const {
+          publicKey: publicKeyJwk,
+          keyEnvelope,
+          privateKey: sessionPrivateKey,
+        } = await generateE2EEKeyMaterial(password);
 
         const resp = await fetch(`/register`, {
           method: "POST",
@@ -2402,6 +2452,7 @@ export function useMessenger() {
     setSearchResults([]);
     setSessions([]);
     setSessionsLoading(false);
+    setE2EEKey(null);
     setToasts([]);
   }
 
@@ -2468,6 +2519,7 @@ export function useMessenger() {
     searchResults,
     sessions, sessionsLoading, loadSessions, revokeDeviceSession,
     revokeOtherDeviceSessions,
+    e2eeKey, rotateE2EEKey,
     viewingPartnerProfile, setViewingPartnerProfile,
     contactKeyWarnings,
     toasts, showNotification, dismissToast, // Выводим управление пушами наружу

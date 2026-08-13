@@ -238,6 +238,30 @@ export async function importVerifiedPrivateKey(privateKeyPkcs8, publicKey) {
   );
 }
 
+export async function generateE2EEKeyMaterial(password) {
+  const webCrypto = getWebCrypto();
+  const generatedKeys = await webCrypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' },
+    true,
+    ['deriveBits', 'deriveKey'],
+  );
+  const publicKey = await webCrypto.subtle.exportKey('jwk', generatedKeys.publicKey);
+  const privateKeyPkcs8 = await webCrypto.subtle.exportKey(
+    'pkcs8',
+    generatedKeys.privateKey,
+  );
+
+  try {
+    const [keyEnvelope, privateKey] = await Promise.all([
+      createKeyEnvelopeV2(privateKeyPkcs8, password),
+      importVerifiedPrivateKey(privateKeyPkcs8, publicKey),
+    ]);
+    return { publicKey, keyEnvelope, privateKey };
+  } finally {
+    new Uint8Array(privateKeyPkcs8).fill(0);
+  }
+}
+
 export async function unlockKeyEnvelope({
   keyEnvelope,
   password,
@@ -380,6 +404,49 @@ export async function updateKeyEnvelope(accessToken, password, keyEnvelope) {
   }
 
   return response.json();
+}
+
+export async function rotateE2EEKey(
+  accessToken,
+  password,
+  publicKey,
+  keyEnvelope,
+) {
+  if (!accessToken) throw new Error('Отсутствует токен сессии');
+
+  const response = await fetch('/me/e2ee-keys/rotate', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      password,
+      public_key: publicKey,
+      key_envelope: keyEnvelope,
+    }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(payload.detail || 'Не удалось обновить E2EE-ключ');
+    error.status = response.status;
+    throw error;
+  }
+
+  const activeKey = await validatePublicE2EEKeyRecord(payload.active_key);
+  if (activeKey.status !== 'active') {
+    throw new Error('Сервер не активировал новый E2EE-ключ');
+  }
+  const expectedFingerprint = await getPublicKeyFingerprint(publicKey);
+  if (activeKey.fingerprint !== expectedFingerprint) {
+    throw new Error('Сервер вернул другой E2EE-ключ');
+  }
+
+  return {
+    activeKey,
+    retiredKeyId: normalizeE2EEKeyId(payload.retired_key_id),
+  };
 }
 
 export async function decryptMessagePacket(

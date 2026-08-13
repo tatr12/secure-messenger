@@ -9,6 +9,11 @@ import {
   X,
 } from 'lucide-react';
 
+import {
+  formatPublicKeyFingerprint,
+  getPublicKeyFingerprint,
+} from '../../../../crypto';
+
 import './AccountCenter.css';
 
 const viewDetails = {
@@ -26,6 +31,11 @@ const viewDetails = {
     eyebrow: 'Безопасность',
     title: 'Устройства и сессии',
     description: 'Устройства, на которых выполнен вход в VØIDEN',
+  },
+  security: {
+    eyebrow: 'Безопасность',
+    title: 'Шифрование',
+    description: 'Управление ключом E2EE этого аккаунта',
   },
 };
 
@@ -75,6 +85,8 @@ export default function AccountCenter({
   onRevokeSession,
   onRevokeOtherSessions,
   onSaveProfile,
+  e2eeKey = null,
+  onRotateE2EEKey,
 }) {
   const [activeView, setActiveView] = useState(initialView);
   const [draftName, setDraftName] = useState(profile.displayName || '');
@@ -83,6 +95,10 @@ export default function AccountCenter({
   const [revokingSessionId, setRevokingSessionId] = useState(null);
   const [confirmRevokeOthers, setConfirmRevokeOthers] = useState(false);
   const [revokingOthers, setRevokingOthers] = useState(false);
+  const [keyFingerprint, setKeyFingerprint] = useState(null);
+  const [rotationPassword, setRotationPassword] = useState('');
+  const [confirmRotation, setConfirmRotation] = useState(false);
+  const [rotatingKey, setRotatingKey] = useState(false);
   const details = viewDetails[activeView];
   const hasOtherSessions = sessions.some((session) => !session.current);
 
@@ -94,6 +110,25 @@ export default function AccountCenter({
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    let active = true;
+    const fingerprintRequest = e2eeKey?.publicKey
+      ? getPublicKeyFingerprint(e2eeKey.publicKey)
+      : Promise.resolve(null);
+
+    void fingerprintRequest
+      .then((fingerprint) => {
+        if (active) setKeyFingerprint(fingerprint);
+      })
+      .catch(() => {
+        if (active) setKeyFingerprint(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [e2eeKey]);
 
   const openView = (view) => {
     setActiveView(view);
@@ -136,6 +171,22 @@ export default function AccountCenter({
     }
   };
 
+  const handleKeyRotation = async (event) => {
+    event.preventDefault();
+    if (!rotationPassword || rotatingKey || !onRotateE2EEKey) return;
+
+    setRotatingKey(true);
+    try {
+      const rotated = await onRotateE2EEKey(rotationPassword);
+      if (rotated) {
+        setConfirmRotation(false);
+      }
+    } finally {
+      setRotationPassword('');
+      setRotatingKey(false);
+    }
+  };
+
   return (
     <div className="account-center__overlay" onClick={onClose}>
       <section
@@ -171,6 +222,14 @@ export default function AccountCenter({
             >
               <MonitorSmartphone size={18} />
               Сессии
+            </button>
+            <button
+              className={activeView === 'security' ? 'is-active' : ''}
+              type="button"
+              onClick={() => openView('security')}
+            >
+              <ShieldCheck size={18} />
+              Шифрование
             </button>
           </nav>
         </aside>
@@ -277,14 +336,14 @@ export default function AccountCenter({
               <button
                 className="account-settings__security"
                 type="button"
-                onClick={() => openView('sessions')}
+                onClick={() => openView('security')}
               >
                 <span className="account-settings__icon">
                   <ShieldCheck size={18} />
                 </span>
                 <span>
                   <strong>Безопасность аккаунта</strong>
-                  <small>Активные устройства и завершение сессий</small>
+                  <small>Ключ E2EE, устройства и завершение сессий</small>
                 </span>
                 <ChevronRight size={18} />
               </button>
@@ -347,6 +406,107 @@ export default function AccountCenter({
                   </button>
                 </section>
               )}
+            </div>
+          )}
+
+          {activeView === 'security' && (
+            <div className="account-security">
+              <section className="account-security__key-card">
+                <div className="account-settings__section-heading">
+                  <div className="account-settings__icon">
+                    <ShieldCheck size={18} />
+                  </div>
+                  <div>
+                    <h3>Активный E2EE-ключ</h3>
+                    <p>Им шифруются новые сообщения этого аккаунта</p>
+                  </div>
+                </div>
+
+                {e2eeKey ? (
+                  <dl className="account-security__key-details">
+                    <div>
+                      <dt>Статус</dt>
+                      <dd><span className="account-security__status">Активен</span></dd>
+                    </div>
+                    <div>
+                      <dt>Идентификатор</dt>
+                      <dd><code>{e2eeKey.keyId}</code></dd>
+                    </div>
+                    <div>
+                      <dt>Отпечаток</dt>
+                      <dd>
+                        <code>
+                          {keyFingerprint
+                            ? formatPublicKeyFingerprint(keyFingerprint)
+                            : 'Проверяем…'}
+                        </code>
+                      </dd>
+                    </div>
+                  </dl>
+                ) : (
+                  <p className="account-security__unavailable">
+                    Данные активного ключа пока недоступны. Перезайдите в аккаунт,
+                    прежде чем менять ключ шифрования.
+                  </p>
+                )}
+              </section>
+
+              <section className="account-security__rotation">
+                <div>
+                  <strong>Обновить ключ шифрования</strong>
+                  <p>
+                    VØIDEN создаст новый ключ на этом устройстве. Предыдущий
+                    ключ останется для расшифровки истории, а новые сообщения
+                    будут использовать новый.
+                  </p>
+                </div>
+
+                {!confirmRotation ? (
+                  <button
+                    type="button"
+                    disabled={!e2eeKey || !onRotateE2EEKey}
+                    onClick={() => setConfirmRotation(true)}
+                  >
+                    Обновить ключ
+                  </button>
+                ) : (
+                  <form onSubmit={handleKeyRotation}>
+                    <label>
+                      Подтвердите пароль аккаунта
+                      <input
+                        type="password"
+                        value={rotationPassword}
+                        onChange={(event) => setRotationPassword(event.target.value)}
+                        autoComplete="current-password"
+                        minLength={8}
+                        disabled={rotatingKey}
+                        required
+                      />
+                    </label>
+                    <p className="account-security__notice">
+                      Это не меняет пароль и не завершает другие сессии.
+                    </p>
+                    <div className="account-security__rotation-actions">
+                      <button
+                        type="button"
+                        disabled={rotatingKey}
+                        onClick={() => {
+                          setRotationPassword('');
+                          setConfirmRotation(false);
+                        }}
+                      >
+                        Отмена
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={rotationPassword.length < 8 || rotatingKey}
+                      >
+                        {rotatingKey ? 'Обновление…' : 'Подтвердить и обновить'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </section>
             </div>
           )}
 

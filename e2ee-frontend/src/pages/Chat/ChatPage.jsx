@@ -140,6 +140,8 @@ export default function ChatPage({ messenger }) {
           onRevokeSession={messenger.revokeDeviceSession}
           onRevokeOtherSessions={messenger.revokeOtherDeviceSessions}
           onSaveProfile={messenger.changeProfileData}
+          e2eeKey={messenger.e2eeKey}
+          onRotateE2EEKey={messenger.rotateE2EEKey}
         />
       )}
 
