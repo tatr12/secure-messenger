@@ -10,6 +10,8 @@ import {
   LoaderCircle,
   MoreHorizontal,
   Pencil,
+  PhoneCall,
+  PhoneOff,
   Reply,
   RotateCcw,
   Trash2,
@@ -318,6 +320,24 @@ const MessageCard = forwardRef(function MessageCard({
   };
 
   if (deleted) return null;
+
+  if (message.type === 'call') {
+    const callEnded = message.call?.phase === 'ended';
+    return (
+      <article ref={ref} className="call-message">
+        <span className={`call-message__icon ${callEnded ? 'is-ended' : ''}`}>
+          {callEnded ? <PhoneOff size={16} /> : <PhoneCall size={16} />}
+        </span>
+        <div className="call-message__content">
+          <strong>{callEnded ? 'Аудиозвонок завершён' : message.text}</strong>
+          {callEnded && message.call?.durationLabel && (
+            <span>Длительность: {message.call.durationLabel}</span>
+          )}
+        </div>
+        <time>{time}</time>
+      </article>
+    );
+  }
 
   return (
     <article

@@ -36,7 +36,12 @@ function getMediaErrorMessage(error) {
   return 'Не удалось подготовить аудиовызов.';
 }
 
-export function useAudioCall({ sendSignal, notify }) {
+export function useAudioCall({
+  sendSignal,
+  notify,
+  onCallStarted,
+  onCallEnded,
+}) {
   const [call, setCall] = useState(EMPTY_CALL);
   const [remoteStream, setRemoteStream] = useState(null);
   const callRef = useRef(EMPTY_CALL);
@@ -47,11 +52,17 @@ export function useAudioCall({ sendSignal, notify }) {
   const callTimeoutRef = useRef(null);
   const sendSignalRef = useRef(sendSignal);
   const notifyRef = useRef(notify);
+  const onCallStartedRef = useRef(onCallStarted);
+  const onCallEndedRef = useRef(onCallEnded);
+  const callStartedAtRef = useRef(null);
+  const callLoggedRef = useRef(false);
 
   useEffect(() => {
     sendSignalRef.current = sendSignal;
     notifyRef.current = notify;
-  }, [notify, sendSignal]);
+    onCallStartedRef.current = onCallStarted;
+    onCallEndedRef.current = onCallEnded;
+  }, [notify, onCallEnded, onCallStarted, sendSignal]);
 
   const setCallState = (nextCall) => {
     callRef.current = nextCall;
@@ -65,7 +76,42 @@ export function useAudioCall({ sendSignal, notify }) {
     }
   };
 
+  const resetCallLog = () => {
+    callStartedAtRef.current = null;
+    callLoggedRef.current = false;
+  };
+
+  const recordCallStarted = (currentCall) => {
+    if (currentCall.direction !== 'outgoing' || callLoggedRef.current) return;
+    callStartedAtRef.current = Date.now();
+    callLoggedRef.current = true;
+    onCallStartedRef.current?.({
+      callId: currentCall.callId,
+      peer: currentCall.peer,
+    });
+  };
+
+  const recordCallEnded = (currentCall) => {
+    if (!callLoggedRef.current || callStartedAtRef.current === null) {
+      resetCallLog();
+      return;
+    }
+
+    const durationSeconds = Math.max(
+      0,
+      Math.round((Date.now() - callStartedAtRef.current) / 1000),
+    );
+    callStartedAtRef.current = null;
+    callLoggedRef.current = false;
+    onCallEndedRef.current?.({
+      callId: currentCall.callId,
+      peer: currentCall.peer,
+      durationSeconds,
+    });
+  };
+
   const resetAudioCall = () => {
+    recordCallEnded(callRef.current);
     clearCallTimeout();
     pendingOfferRef.current = null;
     pendingCandidatesRef.current = [];
@@ -159,7 +205,9 @@ export function useAudioCall({ sendSignal, notify }) {
       if (callRef.current.callId !== callId) return;
       if (connection.connectionState === 'connected') {
         clearCallTimeout();
-        setCallState({ ...callRef.current, status: 'active' });
+        const nextCall = { ...callRef.current, status: 'active' };
+        setCallState(nextCall);
+        recordCallStarted(nextCall);
         return;
       }
       if (connection.connectionState === 'failed') {
@@ -406,6 +454,19 @@ export function useAudioCall({ sendSignal, notify }) {
     }
 
     if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
+    if (callLoggedRef.current && callStartedAtRef.current !== null) {
+      const durationSeconds = Math.max(
+        0,
+        Math.round((Date.now() - callStartedAtRef.current) / 1000),
+      );
+      onCallEndedRef.current?.({
+        callId: currentCall.callId,
+        peer: currentCall.peer,
+        durationSeconds,
+      });
+    }
+    callStartedAtRef.current = null;
+    callLoggedRef.current = false;
     peerConnectionRef.current?.close();
     stopStream(localStreamRef.current);
   }, []);

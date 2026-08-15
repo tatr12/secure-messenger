@@ -61,6 +61,7 @@ import { formatMessageTime } from './features/chat/messageDates';
 import { advanceMessageStatus } from './features/chat/messageStatus';
 import {
   buildUnreadMessageCounts,
+  createCallEnvelope,
   createDeleteEnvelope,
   createEditEnvelope,
   createMessageEnvelope,
@@ -598,6 +599,16 @@ export function useMessenger() {
   const audioCall = useAudioCall({
     sendSignal: sendCallSignal,
     notify: showNotification,
+    onCallStarted: ({ peer }) => {
+      recordCallEvent({ peer, phase: 'started' });
+    },
+    onCallEnded: ({ peer, durationSeconds }) => {
+      recordCallEvent({
+        peer,
+        phase: 'ended',
+        durationSeconds,
+      });
+    },
   });
 
   async function fetchAndCacheUser(login) {
@@ -2326,6 +2337,8 @@ export function useMessenger() {
             ? 'Ключ контакта изменился. Сверьте его в профиле перед отправкой.'
             : envelope.kind === 'message'
               ? 'Сообщение не отправлено. Можно повторить безопасно.'
+              : envelope.kind === 'call'
+                ? 'Не удалось сохранить запись об аудиозвонке.'
               : 'Действие с сообщением не отправлено.',
           'error',
         );
@@ -2382,6 +2395,31 @@ export function useMessenger() {
       timeString,
     );
     return envelope.event_id;
+  }
+
+  function recordCallEvent({ peer, phase, durationSeconds = null }) {
+    const currentTarget = String(peer || '').trim().toLowerCase();
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (
+      !currentTarget ||
+      !lifecycle.isActive(sessionGeneration) ||
+      !myKeysRef.current.privateKey ||
+      !myKeysRef.current.keyId ||
+      isContactKeyVerificationRequired(currentTarget)
+    ) return false;
+
+    try {
+      const eventId = window.crypto.randomUUID();
+      enqueueMessageEvent(
+        currentTarget,
+        createCallEnvelope({ eventId, phase, durationSeconds }),
+      );
+      return eventId;
+    } catch (error) {
+      console.warn('[Call] Не удалось подготовить запись о звонке', error);
+      return false;
+    }
   }
 
   function isContactKeyVerificationRequired(partnerUsername) {

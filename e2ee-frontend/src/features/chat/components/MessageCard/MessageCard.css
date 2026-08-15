@@ -95,6 +95,59 @@
   background: #3a2c2d;
 }
 
+.call-message {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 10px;
+  max-width: min(100%, 430px);
+  padding: 9px 13px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-soft);
+  color: var(--color-text-secondary);
+  box-shadow: var(--shadow-sm);
+}
+
+.call-message__icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: rgba(60, 174, 107, 0.14);
+  color: #2b9d5c;
+}
+
+.call-message__icon.is-ended {
+  background: rgba(215, 80, 80, 0.12);
+  color: #c34a4a;
+}
+
+.call-message__content {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.call-message__content strong {
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.call-message__content span,
+.call-message time {
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.call-message time {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
 .message-card.is-photo-only,
 .message-card.is-mine.is-photo-only,
 .message-card.is-video-only,

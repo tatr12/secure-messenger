@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   buildUnreadMessageCounts,
+  createCallEnvelope,
   createDeleteEnvelope,
   createEditEnvelope,
   createMessageEnvelope,
@@ -103,6 +104,31 @@ test('forwarded state is encrypted with the message and materializes locally', (
 
   assert.equal(event.forwarded, true);
   assert.equal(message.forwarded, true);
+});
+
+test('call start and end records stay encrypted and preserve the duration', () => {
+  const started = parse(
+    createCallEnvelope({ eventId: 'call-start', phase: 'started' }),
+    { clientId: 'call-start' },
+  );
+  const ended = parse(
+    createCallEnvelope({
+      eventId: 'call-end',
+      phase: 'ended',
+      durationSeconds: 63,
+    }),
+    { clientId: 'call-end', serverId: 2 },
+  );
+  const [startMessage, endMessage] = materializeMessageEvents(
+    [started, ended],
+    'alice',
+  );
+
+  assert.equal(startMessage.type, 'call');
+  assert.equal(startMessage.text, 'Аудиозвонок начался');
+  assert.equal(endMessage.call.durationLabel, '1:03');
+  assert.equal(endMessage.text, 'Аудиозвонок завершён · 1:03');
+  assert.deepEqual(buildUnreadMessageCounts([endMessage], 'bob'), {});
 });
 
 test('authorized edits and deletes materialize without exposing server metadata', () => {

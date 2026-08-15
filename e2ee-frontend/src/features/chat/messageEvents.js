@@ -4,7 +4,9 @@ export const MESSAGE_EVENT_PROTOCOL = 'voiden.message-event';
 export const MESSAGE_EVENT_VERSION = 1;
 export const MESSAGE_REACTIONS = ['👍', '❤️', '😂', '🔥'];
 
-const EVENT_KINDS = new Set(['message', 'edit', 'delete', 'reaction']);
+const EVENT_KINDS = new Set(['message', 'edit', 'delete', 'reaction', 'call']);
+const CALL_EVENT_PHASES = new Set(['started', 'ended']);
+const MAX_CALL_DURATION_SECONDS = 24 * 60 * 60;
 
 function createEnvelope(kind, eventId, values = {}) {
   if (!eventId) throw new Error('Message event id is required');
@@ -69,6 +71,47 @@ export function createReactionEnvelope({
     target_id: targetId,
     emoji,
     operation,
+  });
+}
+
+function normalizeCallDuration(value) {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_CALL_DURATION_SECONDS
+    ? value
+    : null;
+}
+
+function formatCallDuration(value) {
+  const duration = normalizeCallDuration(value);
+  if (duration === null) return '';
+
+  const hours = Math.floor(duration / 3600);
+  const minutes = Math.floor((duration % 3600) / 60);
+  const seconds = duration % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function getCallEventText(phase, durationSeconds) {
+  if (phase === 'started') return 'Аудиозвонок начался';
+  const duration = formatCallDuration(durationSeconds);
+  return duration
+    ? `Аудиозвонок завершён · ${duration}`
+    : 'Аудиозвонок завершён';
+}
+
+export function createCallEnvelope({ eventId, phase, durationSeconds = null }) {
+  if (!CALL_EVENT_PHASES.has(phase)) {
+    throw new Error('Unsupported call event phase');
+  }
+  const duration = normalizeCallDuration(durationSeconds);
+  if ((phase === 'started' && duration !== null) || (phase === 'ended' && duration === null)) {
+    throw new Error('Invalid call event duration');
+  }
+  return createEnvelope('call', eventId, {
+    phase,
+    duration_seconds: duration,
   });
 }
 
@@ -144,6 +187,34 @@ export function parseMessageEvent(plaintext, transport = {}) {
     };
   }
 
+  if (envelope.kind === 'call') {
+    const phase = envelope.phase;
+    const durationSeconds = normalizeCallDuration(envelope.duration_seconds);
+    if (
+      !CALL_EVENT_PHASES.has(phase) ||
+      (phase === 'started' && durationSeconds !== null) ||
+      (phase === 'ended' && durationSeconds === null)
+    ) {
+      return {
+        ...common,
+        kind: 'message',
+        messageId: common.eventId,
+        text: '',
+        replyToId: null,
+        legacy: false,
+      };
+    }
+    return {
+      ...common,
+      kind: 'call',
+      messageId: common.eventId,
+      phase,
+      durationSeconds,
+      text: getCallEventText(phase, durationSeconds),
+      legacy: false,
+    };
+  }
+
   return {
     ...common,
     kind: envelope.kind,
@@ -186,6 +257,57 @@ export function materializeMessageEvents(events, currentUsername) {
   const messageOrder = [];
 
   for (const event of events) {
+    if (event.kind === 'call') {
+      const existing = messages.get(event.messageId);
+      if (existing) {
+        Object.assign(existing, {
+          clientId: event.clientId,
+          serverId: event.serverId,
+          createdAt: event.createdAt,
+          deliveredAt: event.deliveredAt,
+          readAt: event.readAt,
+          time: event.time,
+          status: event.status,
+        });
+        continue;
+      }
+
+      messageOrder.push(event.messageId);
+      messages.set(event.messageId, {
+        id: event.messageId,
+        messageId: event.messageId,
+        eventId: event.eventId,
+        clientId: event.clientId,
+        serverId: event.serverId,
+        from: event.from,
+        to: event.to,
+        type: 'call',
+        text: event.text,
+        call: {
+          phase: event.phase,
+          durationSeconds: event.durationSeconds,
+          durationLabel: formatCallDuration(event.durationSeconds),
+        },
+        attachment: null,
+        forwarded: false,
+        createdAt: event.createdAt,
+        updatedAt: event.createdAt,
+        deliveredAt: event.deliveredAt,
+        readAt: event.readAt,
+        time: event.time,
+        status: event.status,
+        isMine: event.from === currentUsername,
+        edited: false,
+        deleted: false,
+        replyToId: null,
+        replyTo: null,
+        reactions: [],
+        reactionMap: new Map(),
+        envelope: 'v1',
+      });
+      continue;
+    }
+
     if (event.kind === 'message') {
       const existing = messages.get(event.messageId);
       if (existing) {
@@ -307,6 +429,7 @@ export function buildUnreadMessageCounts(messages, currentUsername) {
     if (
       message.to !== currentUsername ||
       message.from === currentUsername ||
+      message.type === 'call' ||
       message.status === 'read' ||
       message.deleted
     ) continue;
@@ -356,6 +479,7 @@ export function sortMessageEventsByServerOrder(events) {
 }
 
 export function getMessageEventNotification(event) {
+  if (event.kind === 'call') return event.text;
   if (event.kind === 'edit') return 'Сообщение изменено';
   if (event.kind === 'delete') return 'Сообщение удалено';
   if (event.kind === 'reaction') return `${event.emoji} Реакция на сообщение`;
