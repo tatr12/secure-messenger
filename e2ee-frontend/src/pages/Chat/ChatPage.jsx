@@ -36,6 +36,7 @@ export default function ChatPage({ messenger }) {
       messenger.setSearchQuery('');
       setActiveSection('chats');
     }
+    return started;
   };
   const activeChatProfile = messenger.userProfiles[messenger.activeChatUser] ||
     messenger.contacts.find(
