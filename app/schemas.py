@@ -1,11 +1,15 @@
 import base64
 import binascii
+import re
 from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.e2ee_keys import get_public_key_fingerprint
+
+
+CHANNEL_SLUG_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9_]{1,62}[a-z0-9])?$")
 
 
 class KeyEnvelopeKdfV2Schema(BaseModel):
@@ -230,3 +234,81 @@ class ContactResponseSchema(BaseModel):
     avatar_url: str | None
     is_online: bool
     added_at: datetime
+
+
+class CreateChannelSchema(BaseModel):
+    slug: str = Field(min_length=3, max_length=64)
+    title: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=2_000)
+    visibility: Literal["public", "private"] = "public"
+
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, value: str) -> str:
+        clean_value = value.strip().lower()
+        if not CHANNEL_SLUG_PATTERN.fullmatch(clean_value):
+            raise ValueError(
+                "slug must use lowercase letters, numbers, and underscores"
+            )
+        return clean_value
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        clean_value = value.strip()
+        if not clean_value:
+            raise ValueError("title must not be blank")
+        return clean_value
+
+    @field_validator("description")
+    @classmethod
+    def clean_description(cls, value: str) -> str:
+        return value.strip()
+
+
+class CreateChannelPostSchema(BaseModel):
+    body: str = Field(min_length=1, max_length=4_096)
+    client_post_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @field_validator("body")
+    @classmethod
+    def validate_body(cls, value: str) -> str:
+        clean_value = value.strip()
+        if not clean_value:
+            raise ValueError("body must not be blank")
+        return clean_value
+
+
+class ChannelOwnerSchema(BaseModel):
+    username: str
+    display_name: str
+    avatar_url: str | None
+
+
+class ChannelResponseSchema(BaseModel):
+    id: str
+    slug: str
+    title: str
+    description: str
+    visibility: Literal["public", "private"]
+    owner: ChannelOwnerSchema
+    subscriber_count: int
+    is_subscribed: bool
+    role: Literal["owner", "admin", "subscriber"] | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChannelMembershipResponseSchema(BaseModel):
+    username: str
+    display_name: str
+    avatar_url: str | None
+    role: Literal["owner", "admin", "subscriber"]
+    joined_at: datetime
+
+
+class ChannelPostResponseSchema(BaseModel):
+    id: int
+    body: str
+    author: ChannelOwnerSchema
+    created_at: datetime

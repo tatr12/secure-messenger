@@ -16,6 +16,7 @@ from app.routers import (
     attachments,
     auth,
     chat_preferences,
+    channels,
     contacts,
     messages,
     websocket,
@@ -108,6 +109,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(attachments.router)
 app.include_router(chat_preferences.router)
+app.include_router(channels.router)
 app.include_router(contacts.router)
 app.include_router(messages.router)
 app.include_router(websocket.router)

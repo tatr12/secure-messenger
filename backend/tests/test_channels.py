@@ -1,0 +1,271 @@
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException, Response
+from pydantic import ValidationError
+
+from app.dependencies import get_current_user
+from app.routers import channels
+from app.schemas import CreateChannelPostSchema, CreateChannelSchema
+
+
+def make_user(**overrides):
+    values = {
+        "id": 7,
+        "username": "alice",
+        "display_name": "Alice",
+        "avatar_url": None,
+        "is_active": True,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def make_channel(**overrides):
+    values = {
+        "id": "f2a5d680-6d65-470c-b99c-3a7e0e0d63c8",
+        "owner_id": 7,
+        "slug": "voiden_news",
+        "title": "VØIDEN News",
+        "description": "Product updates",
+        "visibility": "public",
+        "created_at": datetime(2026, 8, 15, 9, 0, tzinfo=UTC),
+        "updated_at": datetime(2026, 8, 15, 9, 0, tzinfo=UTC),
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def make_membership(**overrides):
+    values = {
+        "channel_id": "f2a5d680-6d65-470c-b99c-3a7e0e0d63c8",
+        "user_id": 7,
+        "role": "owner",
+        "joined_at": datetime(2026, 8, 15, 9, 0, tzinfo=UTC),
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def test_create_channel_assigns_the_creator_owner_role(monkeypatch):
+    current_user = make_user()
+    channel = make_channel()
+    membership = make_membership()
+
+    class FakeChannelRepository:
+        def __init__(self, _db):
+            pass
+
+        async def create(self, data, owner_id):
+            assert data.slug == channel.slug
+            assert owner_id == current_user.id
+            return channel, membership
+
+        async def get_owner(self, persisted_channel):
+            assert persisted_channel is channel
+            return current_user
+
+        async def count_members(self, channel_id):
+            assert channel_id == channel.id
+            return 1
+
+    monkeypatch.setattr(channels, "ChannelRepository", FakeChannelRepository)
+    response = Response(status_code=201)
+
+    payload = asyncio.run(
+        channels.create_channel(
+            CreateChannelSchema(
+                slug="voiden_news",
+                title="VØIDEN News",
+                description="Product updates",
+            ),
+            response=response,
+            current_user=current_user,
+            db=object(),
+        )
+    )
+
+    assert payload["role"] == "owner"
+    assert payload["is_subscribed"] is True
+    assert payload["subscriber_count"] == 1
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_private_channel_is_not_discoverable_to_a_non_member(monkeypatch):
+    current_user = make_user(id=8, username="bob")
+    private_channel = make_channel(visibility="private")
+
+    class FakeChannelRepository:
+        def __init__(self, _db):
+            pass
+
+        async def get_by_slug(self, slug):
+            assert slug == private_channel.slug
+            return private_channel
+
+        async def get_membership(self, channel_id, user_id):
+            assert (channel_id, user_id) == (private_channel.id, current_user.id)
+            return None
+
+    monkeypatch.setattr(channels, "ChannelRepository", FakeChannelRepository)
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            channels.get_channel(
+                private_channel.slug,
+                response=Response(),
+                current_user=current_user,
+                db=object(),
+            )
+        )
+
+    assert error.value.status_code == 404
+
+
+def test_public_channel_subscription_is_idempotent(monkeypatch):
+    current_user = make_user(id=8, username="bob")
+    channel = make_channel()
+    membership = make_membership(user_id=current_user.id, role="subscriber")
+
+    class FakeChannelRepository:
+        def __init__(self, _db):
+            pass
+
+        async def get_by_slug(self, slug):
+            assert slug == channel.slug
+            return channel
+
+        async def subscribe_public(self, channel_id, user_id):
+            assert (channel_id, user_id) == (channel.id, current_user.id)
+            return membership, False
+
+        async def get_owner(self, _channel):
+            return make_user()
+
+        async def count_members(self, channel_id):
+            assert channel_id == channel.id
+            return 2
+
+    monkeypatch.setattr(channels, "ChannelRepository", FakeChannelRepository)
+    response = Response(status_code=201)
+
+    payload = asyncio.run(
+        channels.subscribe_to_public_channel(
+            channel.slug,
+            response=response,
+            current_user=current_user,
+            db=object(),
+        )
+    )
+
+    assert response.status_code == 200
+    assert payload["role"] == "subscriber"
+    assert payload["subscriber_count"] == 2
+
+
+def test_private_channel_requires_an_invitation_to_subscribe(monkeypatch):
+    current_user = make_user(id=8, username="bob")
+    channel = make_channel(visibility="private")
+
+    class FakeChannelRepository:
+        def __init__(self, _db):
+            pass
+
+        async def get_by_slug(self, slug):
+            assert slug == channel.slug
+            return channel
+
+    monkeypatch.setattr(channels, "ChannelRepository", FakeChannelRepository)
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            channels.subscribe_to_public_channel(
+                channel.slug,
+                response=Response(),
+                current_user=current_user,
+                db=object(),
+            )
+        )
+
+    assert error.value.status_code == 403
+
+
+def test_only_owner_or_admin_can_publish_and_retries_are_idempotent(monkeypatch):
+    current_user = make_user()
+    channel = make_channel()
+    owner_membership = make_membership(role="owner")
+    post = SimpleNamespace(
+        id=18,
+        body="A safe first publication",
+        created_at=datetime(2026, 8, 15, 9, 30, tzinfo=UTC),
+    )
+
+    class FakeChannelRepository:
+        def __init__(self, _db):
+            pass
+
+        async def get_by_slug(self, slug):
+            assert slug == channel.slug
+            return channel
+
+        async def get_membership(self, channel_id, user_id):
+            assert (channel_id, user_id) == (channel.id, current_user.id)
+            return owner_membership
+
+        async def create_post(self, channel_id, author_id, data):
+            assert (channel_id, author_id) == (channel.id, current_user.id)
+            assert data.client_post_id == "post-1"
+            return post, False
+
+    monkeypatch.setattr(channels, "ChannelRepository", FakeChannelRepository)
+    response = Response(status_code=201)
+
+    payload = asyncio.run(
+        channels.publish_channel_post(
+            channel.slug,
+            CreateChannelPostSchema(
+                body="A safe first publication",
+                client_post_id="post-1",
+            ),
+            response=response,
+            current_user=current_user,
+            db=object(),
+        )
+    )
+
+    assert response.status_code == 200
+    assert payload["author"]["username"] == current_user.username
+
+    owner_membership.role = "subscriber"
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            channels.publish_channel_post(
+                channel.slug,
+                CreateChannelPostSchema(body="Should fail"),
+                response=Response(),
+                current_user=current_user,
+                db=object(),
+            )
+        )
+    assert error.value.status_code == 403
+
+
+def test_channel_slug_and_post_body_are_validated():
+    assert (
+        CreateChannelSchema(slug="  Voiden_News  ", title="News").slug == "voiden_news"
+    )
+
+    with pytest.raises(ValidationError):
+        CreateChannelSchema(slug="not allowed", title="News")
+    with pytest.raises(ValidationError):
+        CreateChannelPostSchema(body="   ")
+
+
+def test_channel_routes_require_authenticated_user():
+    for route in channels.router.routes:
+        dependency_calls = {
+            dependency.call for dependency in route.dependant.dependencies
+        }
+        assert get_current_user in dependency_calls

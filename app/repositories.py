@@ -11,6 +11,9 @@ from app.key_envelopes import serialize_key_envelope_v2
 from app.models import (
     AuthSessionTable,
     ChatPreferenceTable,
+    ChannelMembershipTable,
+    ChannelPostTable,
+    ChannelTable,
     ContactTable,
     EncryptedAttachmentTable,
     MessageTable,
@@ -18,11 +21,21 @@ from app.models import (
     UserE2EEKeyTable,
     UserTable,
 )
-from app.schemas import KeyEnvelopeV2Schema, RegisterSchema, UpdateChatPreferenceSchema
+from app.schemas import (
+    CreateChannelPostSchema,
+    CreateChannelSchema,
+    KeyEnvelopeV2Schema,
+    RegisterSchema,
+    UpdateChatPreferenceSchema,
+)
 from app.security import hash_password
 
 
 class AttachmentConflictError(Exception):
+    pass
+
+
+class ChannelSlugConflictError(Exception):
     pass
 
 
@@ -304,6 +317,227 @@ class ContactRepository:
         await self.db.delete(contact)
         await self.db.commit()
         return True
+
+
+class ChannelRepository:
+    """Persistence for server-controlled public and private channels."""
+
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def get_by_slug(self, slug: str) -> ChannelTable | None:
+        result = await self.db.execute(
+            select(ChannelTable).where(ChannelTable.slug == slug)
+        )
+        return result.scalars().first()
+
+    async def get_owner(self, channel: ChannelTable) -> UserTable | None:
+        return await self.db.get(UserTable, channel.owner_id)
+
+    async def get_membership(
+        self,
+        channel_id: str,
+        user_id: int,
+    ) -> ChannelMembershipTable | None:
+        result = await self.db.execute(
+            select(ChannelMembershipTable).where(
+                ChannelMembershipTable.channel_id == channel_id,
+                ChannelMembershipTable.user_id == user_id,
+            )
+        )
+        return result.scalars().first()
+
+    async def count_members(self, channel_id: str) -> int:
+        result = await self.db.execute(
+            select(func.count(ChannelMembershipTable.id)).where(
+                ChannelMembershipTable.channel_id == channel_id
+            )
+        )
+        return int(result.scalar_one())
+
+    async def list_public(
+        self,
+        *,
+        query: str | None,
+        limit: int,
+    ) -> list[ChannelTable]:
+        stmt = select(ChannelTable).where(ChannelTable.visibility == "public")
+        if query:
+            query_filter = f"%{query.lower()}%"
+            stmt = stmt.where(
+                or_(
+                    ChannelTable.slug.ilike(query_filter),
+                    ChannelTable.title.ilike(query_filter),
+                )
+            )
+        result = await self.db.execute(
+            stmt.order_by(ChannelTable.created_at.desc()).limit(limit)
+        )
+        return list(result.scalars().all())
+
+    async def list_for_user(
+        self,
+        user_id: int,
+    ) -> list[tuple[ChannelMembershipTable, ChannelTable]]:
+        result = await self.db.execute(
+            select(ChannelMembershipTable, ChannelTable)
+            .join(ChannelTable, ChannelTable.id == ChannelMembershipTable.channel_id)
+            .where(ChannelMembershipTable.user_id == user_id)
+            .order_by(ChannelMembershipTable.joined_at.desc())
+        )
+        return list(result.all())
+
+    async def create(
+        self,
+        data: CreateChannelSchema,
+        owner_id: int,
+    ) -> tuple[ChannelTable, ChannelMembershipTable]:
+        if await self.get_by_slug(data.slug):
+            raise ChannelSlugConflictError
+
+        channel = ChannelTable(
+            owner_id=owner_id,
+            slug=data.slug,
+            title=data.title,
+            description=data.description,
+            visibility=data.visibility,
+        )
+        self.db.add(channel)
+        try:
+            await self.db.flush()
+            membership = ChannelMembershipTable(
+                channel_id=channel.id,
+                user_id=owner_id,
+                role="owner",
+            )
+            self.db.add(membership)
+            await self.db.commit()
+        except IntegrityError as error:
+            await self.db.rollback()
+            raise ChannelSlugConflictError from error
+
+        await self.db.refresh(channel)
+        await self.db.refresh(membership)
+        return channel, membership
+
+    async def subscribe_public(
+        self,
+        channel_id: str,
+        user_id: int,
+    ) -> tuple[ChannelMembershipTable, bool]:
+        existing = await self.get_membership(channel_id, user_id)
+        if existing is not None:
+            return existing, False
+
+        membership = ChannelMembershipTable(
+            channel_id=channel_id,
+            user_id=user_id,
+            role="subscriber",
+        )
+        self.db.add(membership)
+        try:
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
+            existing = await self.get_membership(channel_id, user_id)
+            if existing is None:
+                raise
+            return existing, False
+
+        await self.db.refresh(membership)
+        return membership, True
+
+    async def unsubscribe(
+        self,
+        channel_id: str,
+        user_id: int,
+    ) -> ChannelMembershipTable | None:
+        membership = await self.get_membership(channel_id, user_id)
+        if membership is None:
+            return None
+        if membership.role == "owner":
+            raise ValueError("Channel owner cannot unsubscribe")
+
+        await self.db.delete(membership)
+        await self.db.commit()
+        return membership
+
+    async def add_private_member(
+        self,
+        channel_id: str,
+        user_id: int,
+    ) -> tuple[ChannelMembershipTable, bool]:
+        return await self.subscribe_public(channel_id, user_id)
+
+    async def get_post_by_client_id(
+        self,
+        channel_id: str,
+        client_post_id: str,
+    ) -> ChannelPostTable | None:
+        result = await self.db.execute(
+            select(ChannelPostTable).where(
+                ChannelPostTable.channel_id == channel_id,
+                ChannelPostTable.client_post_id == client_post_id,
+            )
+        )
+        return result.scalars().first()
+
+    async def create_post(
+        self,
+        channel_id: str,
+        author_id: int,
+        data: CreateChannelPostSchema,
+    ) -> tuple[ChannelPostTable, bool]:
+        if data.client_post_id:
+            existing = await self.get_post_by_client_id(
+                channel_id,
+                data.client_post_id,
+            )
+            if existing is not None:
+                return existing, False
+
+        post = ChannelPostTable(
+            channel_id=channel_id,
+            author_id=author_id,
+            body=data.body,
+            client_post_id=data.client_post_id,
+        )
+        self.db.add(post)
+        try:
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
+            if not data.client_post_id:
+                raise
+            existing = await self.get_post_by_client_id(
+                channel_id,
+                data.client_post_id,
+            )
+            if existing is None:
+                raise
+            return existing, False
+
+        await self.db.refresh(post)
+        return post, True
+
+    async def list_posts(
+        self,
+        channel_id: str,
+        *,
+        before_id: int | None,
+        limit: int,
+    ) -> list[tuple[ChannelPostTable, UserTable]]:
+        stmt = (
+            select(ChannelPostTable, UserTable)
+            .join(UserTable, UserTable.id == ChannelPostTable.author_id)
+            .where(ChannelPostTable.channel_id == channel_id)
+        )
+        if before_id is not None:
+            stmt = stmt.where(ChannelPostTable.id < before_id)
+        result = await self.db.execute(
+            stmt.order_by(ChannelPostTable.id.desc()).limit(limit)
+        )
+        return list(reversed(result.all()))
 
 
 class MessageRepository:
