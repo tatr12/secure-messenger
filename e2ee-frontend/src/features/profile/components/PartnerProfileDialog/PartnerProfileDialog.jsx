@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   MessageCircle,
+  Phone,
   ShieldCheck,
   UserCheck,
   UserPlus,
@@ -44,9 +45,11 @@ export default function PartnerProfileDialog({
   onAddContact,
   onRemoveContact,
   onStartChat,
+  onStartAudioCall,
 }) {
   const [avatarPreviewOpen, setAvatarPreviewOpen] = useState(false);
   const [startingChat, setStartingChat] = useState(false);
+  const [startingAudioCall, setStartingAudioCall] = useState(false);
   const [confirmContactRemoval, setConfirmContactRemoval] = useState(false);
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -65,13 +68,29 @@ export default function PartnerProfileDialog({
   const hasAvatar = isSafeAvatarDataUrl(profile.avatar_url);
 
   const startChat = async () => {
-    if (startingChat || !onStartChat) return;
+    if (startingChat || startingAudioCall || !onStartChat) return;
     setStartingChat(true);
     try {
       const started = await onStartChat(profile.username);
       if (started) onClose();
     } finally {
       setStartingChat(false);
+    }
+  };
+
+  const startAudioCall = async () => {
+    if (startingChat || startingAudioCall || !onStartChat || !onStartAudioCall) {
+      return;
+    }
+    setStartingAudioCall(true);
+    try {
+      const chatStarted = await onStartChat(profile.username);
+      if (!chatStarted) return;
+
+      const callStarted = await onStartAudioCall(profile.username);
+      if (callStarted) onClose();
+    } finally {
+      setStartingAudioCall(false);
     }
   };
 
@@ -118,6 +137,25 @@ export default function PartnerProfileDialog({
             shape="rounded"
           />
         </button>
+
+        <div className="partner-profile__quick-actions" aria-label="Действия">
+          <button
+            type="button"
+            disabled={startingChat || startingAudioCall}
+            onClick={() => void startChat()}
+          >
+            <MessageCircle size={20} />
+            <span>{startingChat ? 'Открываем…' : 'Написать'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={startingChat || startingAudioCall}
+            onClick={() => void startAudioCall()}
+          >
+            <Phone size={20} />
+            <span>{startingAudioCall ? 'Звоним…' : 'Позвонить'}</span>
+          </button>
+        </div>
 
         <h2 id="partner-profile-title">
           {profile.display_name || profile.username}
@@ -198,15 +236,6 @@ export default function PartnerProfileDialog({
           </button>
         )}
 
-        <button
-          className="partner-profile__message"
-          type="button"
-          disabled={startingChat}
-          onClick={() => void startChat()}
-        >
-          <MessageCircle size={17} />
-          {startingChat ? 'Открываем чат…' : 'Написать сообщение'}
-        </button>
       </section>
       {avatarPreviewOpen && (
         <AvatarPreviewDialog

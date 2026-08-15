@@ -204,6 +204,7 @@ export default function ChatPage({ messenger }) {
           onClose={() => messenger.setViewingPartnerProfile(null)}
           onVerifyKey={messenger.verifyPartnerKey}
           onStartChat={openChatFromContacts}
+          onStartAudioCall={messenger.startAudioCall}
           onAddContact={async () => {
             const added = await messenger.addContact(
               messenger.viewingPartnerProfile.username,
