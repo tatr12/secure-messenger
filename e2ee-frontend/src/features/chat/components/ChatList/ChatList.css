@@ -191,22 +191,7 @@
 }
 
 .chat-list__avatar {
-  position: relative;
   flex: 0 0 auto;
-
-  width: 44px;
-  height: 44px;
-
-  display: grid;
-  place-items: center;
-
-  border-radius: 50%;
-
-  background: linear-gradient(145deg, #eeeeef, #d8d8dc);
-  color: #424247;
-
-  font-size: 15px;
-  font-weight: 650;
 }
 
 .chat-list__profile-target {
@@ -220,20 +205,6 @@
 
 .chat-list__topline .chat-list__profile-target:hover {
   text-decoration: underline;
-}
-
-.chat-list__online {
-  position: absolute;
-  right: 0;
-  bottom: 1px;
-
-  width: 11px;
-  height: 11px;
-
-  border: 2px solid var(--color-surface);
-  border-radius: 50%;
-
-  background: var(--color-success);
 }
 
 .chat-list__content {

@@ -6,6 +6,7 @@ import {
   filterChatSummaries,
   getChatPreview,
 } from '../../conversationMessages';
+import UserAvatar from '../../../../ui/UserAvatar/UserAvatar';
 
 import './ChatList.css';
 
@@ -37,6 +38,7 @@ export default function ChatList({
   historyPartners = [],
   chatPreferences = {},
   contacts = [],
+  userProfiles = {},
   onOpenContacts,
   onOpenProfile,
 }) {
@@ -49,6 +51,10 @@ export default function ChatList({
   );
   const contactUsernameSet = useMemo(
     () => new Set(contacts.map((contact) => contact.username)),
+    [contacts],
+  );
+  const contactsByUsername = useMemo(
+    () => new Map(contacts.map((contact) => [contact.username, contact])),
     [contacts],
   );
   const knownChatPartners = useMemo(
@@ -157,7 +163,13 @@ export default function ChatList({
             unreadCount,
             pinned,
             muted,
-          }) => (
+          }) => {
+            const profile = userProfiles[partner] || contactsByUsername.get(partner);
+            const partnerDisplayName = (
+              profile?.display_name || userCache[partner] || partner
+            );
+
+            return (
             <button
               key={partner}
               className={`chat-list__item ${
@@ -165,8 +177,7 @@ export default function ChatList({
               }`}
               type="button"
               onClick={() => setActiveChatUser(partner)}
-            >
-
+              >
               <div
                 className="chat-list__avatar chat-list__profile-target"
                 role="button"
@@ -183,7 +194,12 @@ export default function ChatList({
                   onOpenProfile?.(partner);
                 }}
               >
-                {(userCache[partner] || partner)[0].toUpperCase()}
+                <UserAvatar
+                  avatarUrl={profile?.avatar_url}
+                  displayName={partnerDisplayName}
+                  username={partner}
+                  online={profile?.is_online}
+                />
               </div>
 
 
@@ -198,7 +214,7 @@ export default function ChatList({
                       onOpenProfile?.(partner);
                     }}
                   >
-                    {userCache[partner] || partner}
+                    {partnerDisplayName}
                   </strong>
                   <div className="chat-list__meta">
                     {pinned && (
@@ -233,7 +249,8 @@ export default function ChatList({
               </div>
 
             </button>
-          ))
+            );
+          })
 
         )}
 

@@ -46,18 +46,13 @@
   padding: 2px 4px;
 }
 
-.account-avatar {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  flex: 0 0 auto;
-  border-radius: 50%;
+.account-header .user-avatar__image {
   background: #202126;
   color: #fff;
-  font-size: 20px;
-  font-weight: 600;
-  text-transform: uppercase;
+}
+
+.account-header .user-avatar__online {
+  border-color: #111214;
 }
 
 .account-name {

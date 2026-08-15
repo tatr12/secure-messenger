@@ -13,6 +13,7 @@ import Conversation from '../../features/chat/components/Conversation/Conversati
 import Sidebar from '../../features/chat/components/Sidebar/Sidebar';
 import ContactsPanel from '../../features/contacts/components/ContactsPanel/ContactsPanel';
 import PartnerProfileDialog from '../../features/profile/components/PartnerProfileDialog/PartnerProfileDialog';
+import UserAvatar from '../../ui/UserAvatar/UserAvatar';
 
 import './ChatPage.css';
 
@@ -35,6 +36,11 @@ export default function ChatPage({ messenger }) {
       setActiveSection('chats');
     }
   };
+  const activeChatProfile = messenger.userProfiles[messenger.activeChatUser] ||
+    messenger.contacts.find(
+      (contact) => contact.username === messenger.activeChatUser,
+    ) ||
+    null;
 
   return (
     <main className="chat-page">
@@ -63,6 +69,9 @@ export default function ChatPage({ messenger }) {
         }}
         onOpenSettings={() => openAccountCenter('settings')}
         onOpenAccount={() => setAccountMenu((current) => !current)}
+        avatarUrl={messenger.avatarUrl}
+        displayName={messenger.displayName}
+        username={messenger.username}
       />
 
       {accountMenu && (
@@ -75,9 +84,12 @@ export default function ChatPage({ messenger }) {
           />
           <div className="account-menu">
             <div className="account-header">
-              <div className="account-avatar">
-                {messenger.displayName?.[0] || 'V'}
-              </div>
+              <UserAvatar
+                avatarUrl={messenger.avatarUrl}
+                displayName={messenger.displayName}
+                username={messenger.username}
+                online
+              />
 
               <div>
                 <div className="account-name">
@@ -185,6 +197,7 @@ export default function ChatPage({ messenger }) {
           }
           onClose={() => messenger.setViewingPartnerProfile(null)}
           onVerifyKey={messenger.verifyPartnerKey}
+          onStartChat={openChatFromContacts}
           onAddContact={async () => {
             const added = await messenger.addContact(
               messenger.viewingPartnerProfile.username,
@@ -194,6 +207,17 @@ export default function ChatPage({ messenger }) {
                 current ? { ...current, isContact: true } : current
               ));
             }
+          }}
+          onRemoveContact={async () => {
+            const removed = await messenger.removeContact(
+              messenger.viewingPartnerProfile.username,
+            );
+            if (removed) {
+              messenger.setViewingPartnerProfile((current) => (
+                current ? { ...current, isContact: false } : current
+              ));
+            }
+            return removed;
           }}
         />
       )}
@@ -249,6 +273,7 @@ export default function ChatPage({ messenger }) {
             historyPartners={messenger.historyPartners}
             chatPreferences={messenger.chatPreferences}
             contacts={messenger.contacts}
+            userProfiles={messenger.userProfiles}
             onOpenContacts={() => {
               messenger.setSearchQuery('');
               messenger.loadContacts();
@@ -266,6 +291,7 @@ export default function ChatPage({ messenger }) {
                 messenger.userCache[messenger.activeChatUser] ||
                 messenger.activeChatUser
               }
+              activeChatProfile={activeChatProfile}
               username={messenger.username}
               onOpenProfile={() =>
                 messenger.inspectPartnerProfile(messenger.activeChatUser)

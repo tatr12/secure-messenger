@@ -13,6 +13,7 @@ import {
   UserRound,
   Video,
 } from 'lucide-react';
+import UserAvatar from '../../../../ui/UserAvatar/UserAvatar';
 
 import './TopBar.css';
 
@@ -20,6 +21,8 @@ export default function TopBar({
   displayName,
   username,
   status = 'В сети',
+  avatarUrl,
+  online = true,
   searchOpen = false,
   onToggleSearch,
   onAudioCall,
@@ -53,10 +56,12 @@ export default function TopBar({
         title="Посмотреть профиль"
         onClick={onOpenProfile}
       >
-        <div className="topbar__avatar">
-          {visibleName[0].toUpperCase()}
-          <span className="topbar__online" />
-        </div>
+        <UserAvatar
+          avatarUrl={avatarUrl}
+          displayName={visibleName}
+          username={username}
+          online={online}
+        />
 
         <div className="topbar__identity">
           <strong>{visibleName}</strong>

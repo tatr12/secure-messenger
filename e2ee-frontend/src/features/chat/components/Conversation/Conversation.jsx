@@ -16,6 +16,7 @@ export default function Conversation({
   messages = [],
   activeChatUser,
   activeChatDisplayName,
+  activeChatProfile = null,
   sendMessage,
   sendAttachment,
   attachmentUploading,
@@ -94,6 +95,9 @@ export default function Conversation({
         <TopBar
           displayName={activeChatDisplayName}
           username={activeChatUser}
+          avatarUrl={activeChatProfile?.avatar_url}
+          status={activeChatProfile?.is_online === false ? 'Не в сети' : 'В сети'}
+          online={activeChatProfile?.is_online ?? true}
           searchOpen={searchOpen}
           onToggleSearch={toggleSearch}
           onAudioCall={() => onUnavailableAction('Аудиозвонки')}

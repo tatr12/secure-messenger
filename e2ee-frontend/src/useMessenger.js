@@ -24,7 +24,7 @@ import {
   revokeSession,
 } from './sessionApi';
 import { updateAvatar, updateProfile } from './profileApi';
-import { prepareAvatarDataUrl } from './avatarImage';
+import { isSafeAvatarDataUrl, prepareAvatarDataUrl } from './avatarImage';
 import {
   indexChatPreferences,
   listChatPreferences,
@@ -88,6 +88,21 @@ function sortContacts(contacts) {
   ));
 }
 
+function normalizePublicProfile(profile) {
+  const username = String(profile?.username || '').trim().toLowerCase();
+  if (!username) return null;
+
+  return {
+    username,
+    display_name: String(profile.display_name || username),
+    bio: String(profile.bio || ''),
+    avatar_url: isSafeAvatarDataUrl(profile.avatar_url)
+      ? profile.avatar_url
+      : null,
+    is_online: profile.is_online === true,
+  };
+}
+
 function createEmptyE2EEKeyState() {
   return {
     keyId: null,
@@ -125,6 +140,7 @@ export function useMessenger() {
   const [activeChatUser, setActiveChatUser] = useState('');
   const [chatPartners, setChatPartners] = useState([]);
   const [userCache, setUserCache] = useState({});
+  const [userProfiles, setUserProfiles] = useState({});
   const [message, setMessage] = useState('');
   const [allMessages, setAllMessages] = useState([]);
   const [unreadCounts, setUnreadCounts] = useState({});
@@ -185,6 +201,7 @@ export function useMessenger() {
   const audioUnlockedRef = useRef(false);
 
   const userCacheRef = useRef({});
+  const userProfilesRef = useRef({});
   const inFlightFetchesRef = useRef(new Set());
   const nextToastIdRef = useRef(0);
 
@@ -193,6 +210,25 @@ export function useMessenger() {
     if (!nextQuery.trim()) {
       setSearchResults([]);
     }
+  };
+
+  const rememberUserProfiles = (profiles) => {
+    const normalizedProfiles = (Array.isArray(profiles) ? profiles : [profiles])
+      .map(normalizePublicProfile)
+      .filter(Boolean);
+    if (normalizedProfiles.length === 0) return;
+
+    const profilesByUsername = Object.fromEntries(
+      normalizedProfiles.map((profile) => [profile.username, profile]),
+    );
+    const namesByUsername = Object.fromEntries(
+      normalizedProfiles.map((profile) => [
+        profile.username,
+        profile.display_name || profile.username,
+      ]),
+    );
+    setUserProfiles((current) => ({ ...current, ...profilesByUsername }));
+    setUserCache((current) => ({ ...current, ...namesByUsername }));
   };
 
   const commitMessageEvents = (events, currentUsername = username) => {
@@ -478,6 +514,10 @@ export function useMessenger() {
   }, [userCache]);
 
   useEffect(() => {
+    userProfilesRef.current = userProfiles;
+  }, [userProfiles]);
+
+  useEffect(() => {
     activeChatUserRef.current = activeChatUser;
   }, [activeChatUser]);
 
@@ -501,6 +541,7 @@ export function useMessenger() {
           const data = await res.json();
           if (sessionLifecycleRef.current.isActive(sessionGeneration)) {
             setSearchResults(data);
+            rememberUserProfiles(data);
           }
         }
       } catch (error) {
@@ -540,7 +581,9 @@ export function useMessenger() {
 
     const cleanLogin = login.trim().toLowerCase();
 
-    if (userCacheRef.current[cleanLogin]) return userCacheRef.current[cleanLogin];
+    if (userProfilesRef.current[cleanLogin]) {
+      return userProfilesRef.current[cleanLogin].display_name;
+    }
     if (inFlightFetchesRef.current.has(cleanLogin)) return cleanLogin;
     inFlightFetchesRef.current.add(cleanLogin);
     try {
@@ -551,7 +594,7 @@ export function useMessenger() {
       ) {
         const data = await res.json();
         if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return '';
-        setUserCache(prev => ({ ...prev, [cleanLogin]: data.display_name }));
+        rememberUserProfiles([data]);
         return data.display_name;
       }
     } catch (e) { console.error(e); }
@@ -573,6 +616,7 @@ export function useMessenger() {
       ) {
         const data = await res.json();
         if (sessionLifecycleRef.current.isActive(sessionGeneration)) {
+          rememberUserProfiles([data]);
           const keyFingerprint = await getPublicKeyFingerprint(data.public_key);
           if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return false;
 
@@ -771,7 +815,7 @@ export function useMessenger() {
       const data = await res.json();
       if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return false;
 
-      setUserCache(prev => ({ ...prev, [cleanTarget]: data.display_name }));
+      rememberUserProfiles([data]);
       setChatPartners(prev => prev.includes(cleanTarget) ? prev : [...prev, cleanTarget]);
       setActiveChatUser(cleanTarget);
       setSearchQuery('');
@@ -813,10 +857,12 @@ export function useMessenger() {
 
       setDisplayName(data.display_name);
       setBio(data.bio);
-      setUserCache((current) => ({
-        ...current,
-        [username]: data.display_name,
-      }));
+      rememberUserProfiles([{
+        username,
+        display_name: data.display_name,
+        bio: data.bio,
+        avatar_url: avatarUrl,
+      }]);
       showNotification('Профиль обновлён.', 'success');
       return true;
     } catch (error) {
@@ -853,6 +899,12 @@ export function useMessenger() {
       }
       if (!lifecycle.isActive(sessionGeneration)) return false;
       setAvatarUrl(data.avatar_url || '');
+      rememberUserProfiles([{
+        username,
+        display_name: displayName,
+        bio,
+        avatar_url: data.avatar_url,
+      }]);
       showNotification('Аватар обновлён.', 'success');
       return true;
     } catch (error) {
@@ -887,13 +939,7 @@ export function useMessenger() {
 
       if (!lifecycle.isActive(sessionGeneration)) return;
       setContacts(sortContacts(loadedContacts));
-      setUserCache((current) => ({
-        ...current,
-        ...Object.fromEntries(loadedContacts.map((contact) => [
-          contact.username,
-          contact.display_name || contact.username,
-        ])),
-      }));
+      rememberUserProfiles(loadedContacts);
     } catch (error) {
       if (lifecycle.isActive(sessionGeneration)) {
         console.error('[Contacts] Не удалось загрузить контакты', error);
@@ -940,10 +986,7 @@ export function useMessenger() {
         ...current.filter((item) => item.username !== contact.username),
         contact,
       ]));
-      setUserCache((current) => ({
-        ...current,
-        [contact.username]: contact.display_name || contact.username,
-      }));
+      rememberUserProfiles([contact]);
       showNotification(`@${contact.username} добавлен в контакты.`, 'success');
       return true;
     } catch (error) {
@@ -1341,16 +1384,16 @@ export function useMessenger() {
   }
 
   async function cachePartnerNames(partners, sessionGeneration) {
-    const newNamesToCache = {};
+    const newProfilesToCache = [];
     await Promise.all(partners.map(async (partner) => {
       if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return;
-      if (userCacheRef.current[partner]) return;
+      if (userProfilesRef.current[partner]) return;
 
       try {
         const response = await fetch(`/user/${partner}`);
         if (!response.ok) return;
         const userData = await response.json();
-        newNamesToCache[partner] = userData.display_name;
+        newProfilesToCache.push(userData);
       } catch (error) {
         console.error('[History] Не удалось загрузить имя пользователя', error);
       }
@@ -1358,9 +1401,9 @@ export function useMessenger() {
 
     if (
       sessionLifecycleRef.current.isActive(sessionGeneration) &&
-      Object.keys(newNamesToCache).length > 0
+      newProfilesToCache.length > 0
     ) {
-      setUserCache((current) => ({ ...current, ...newNamesToCache }));
+      rememberUserProfiles(newProfilesToCache);
     }
   }
 
@@ -1718,6 +1761,7 @@ export function useMessenger() {
           setEmail(loggedUser.email || '');
           setBio(loggedUser.bio || DEFAULT_BIO);
           setAvatarUrl(loggedUser.avatar_url || '');
+          rememberUserProfiles([loggedUser]);
           setIsLoggedIn(true);
 
           scheduleSessionRefresh(
@@ -1833,6 +1877,7 @@ export function useMessenger() {
         setEmail(loggedUser.email || '');
         setBio(loggedUser.bio || DEFAULT_BIO);
         setAvatarUrl(loggedUser.avatar_url || '');
+        rememberUserProfiles([loggedUser]);
         setIsLoggedIn(true);
 
         scheduleSessionRefresh(
@@ -2070,6 +2115,9 @@ export function useMessenger() {
         if (!userCacheRef.current[data.from]) {
           setUserCache(prev => ({ ...prev, [data.from]: senderName }));
         }
+        if (verifiedContact?.profile) {
+          rememberUserProfiles([verifiedContact.profile]);
+        }
         setChatPartners(prev => prev.includes(data.from) ? prev : [...prev, data.from]);
         setHistoryPartners((current) => (
           current.includes(data.from) ? current : [...current, data.from]
@@ -2284,6 +2332,12 @@ export function useMessenger() {
       },
     );
     updateMessageEvents((events) => [...events, optimisticEvent]);
+    setChatPartners((current) => (
+      current.includes(currentTarget) ? current : [...current, currentTarget]
+    ));
+    setHistoryPartners((current) => (
+      current.includes(currentTarget) ? current : [...current, currentTarget]
+    ));
     void queueMessageEventTransmission(
       envelope.event_id,
       currentTarget,
@@ -2876,6 +2930,7 @@ export function useMessenger() {
     historyLoadingRef.current = false;
     chatPreferencesRef.current = {};
     userCacheRef.current = {};
+    userProfilesRef.current = {};
     inFlightFetchesRef.current.clear();
     sessionRefreshPromiseRef.current = null;
 
@@ -2915,6 +2970,7 @@ export function useMessenger() {
     setAttachmentProcessing({});
     setChatPartners([]);
     setUserCache({});
+    setUserProfiles({});
     setActiveChatUser('');
     setMessage('');
     setWsStatus('offline');
@@ -2980,6 +3036,7 @@ export function useMessenger() {
     activeChatUser, setActiveChatUser,
     chatPartners, setChatPartners,
     userCache,
+    userProfiles,
     message, setMessage,
     allMessages,
     unreadCounts,

@@ -6,6 +6,7 @@ import {
   Settings,
   User,
 } from 'lucide-react';
+import UserAvatar from '../../../../ui/UserAvatar/UserAvatar';
 
 import './Sidebar.css';
 
@@ -22,6 +23,9 @@ export default function Sidebar({
   onSectionChange,
   onOpenSettings,
   onOpenAccount,
+  avatarUrl,
+  displayName,
+  username,
 }) {
   return (
     <aside className="sidebar">
@@ -65,7 +69,12 @@ export default function Sidebar({
           aria-label="Профиль"
           onClick={onOpenAccount}
         >
-          <User size={18} strokeWidth={1.8} />
+          <UserAvatar
+            avatarUrl={avatarUrl}
+            displayName={displayName}
+            username={username}
+            size="sm"
+          />
         </button>
       </div>
     </aside>

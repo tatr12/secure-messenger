@@ -594,6 +594,7 @@ async def search_users(
                 "username": u.username,
                 "display_name": u.display_name,
                 "bio": u.bio,
+                "avatar_url": u.avatar_url,
                 "is_online": await redis_mgr.check_online(u.username),
             }
         )

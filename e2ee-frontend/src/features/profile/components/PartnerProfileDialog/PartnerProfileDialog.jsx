@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -11,6 +11,8 @@ import {
 
 import { formatPublicKeyFingerprint } from '../../../../crypto';
 import { isSafeAvatarDataUrl } from '../../../../avatarImage';
+import AvatarPreviewDialog from '../../../../ui/AvatarPreviewDialog/AvatarPreviewDialog';
+import UserAvatar from '../../../../ui/UserAvatar/UserAvatar';
 
 import './PartnerProfileDialog.css';
 
@@ -40,7 +42,12 @@ export default function PartnerProfileDialog({
   onClose,
   onVerifyKey,
   onAddContact,
+  onRemoveContact,
+  onStartChat,
 }) {
+  const [avatarPreviewOpen, setAvatarPreviewOpen] = useState(false);
+  const [startingChat, setStartingChat] = useState(false);
+  const [confirmContactRemoval, setConfirmContactRemoval] = useState(false);
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') onClose();
@@ -55,6 +62,27 @@ export default function PartnerProfileDialog({
   const fingerprint = profile.keyFingerprint
     ? formatPublicKeyFingerprint(profile.keyFingerprint)
     : null;
+  const hasAvatar = isSafeAvatarDataUrl(profile.avatar_url);
+
+  const startChat = async () => {
+    if (startingChat || !onStartChat) return;
+    setStartingChat(true);
+    try {
+      const started = await onStartChat(profile.username);
+      if (started) onClose();
+    } finally {
+      setStartingChat(false);
+    }
+  };
+
+  const removeContact = async () => {
+    if (!confirmContactRemoval) {
+      setConfirmContactRemoval(true);
+      return;
+    }
+    const removed = await onRemoveContact?.(profile.username);
+    if (removed) setConfirmContactRemoval(false);
+  };
 
   return (
     <div className="partner-profile__overlay" onClick={onClose}>
@@ -74,17 +102,22 @@ export default function PartnerProfileDialog({
           <X size={18} />
         </button>
 
-        <div className="partner-profile__avatar">
-          {isSafeAvatarDataUrl(profile.avatar_url) ? (
-            <img
-              src={profile.avatar_url}
-              alt={`Аватар @${profile.username}`}
-            />
-          ) : (
-            profile.display_name?.[0] || profile.username?.[0] || 'V'
-          )}
-          <span className={profile.is_online ? 'is-online' : ''} />
-        </div>
+        <button
+          className="partner-profile__avatar"
+          type="button"
+          disabled={!hasAvatar}
+          title={hasAvatar ? 'Открыть фото профиля' : undefined}
+          onClick={() => setAvatarPreviewOpen(true)}
+        >
+          <UserAvatar
+            avatarUrl={profile.avatar_url}
+            displayName={profile.display_name}
+            username={profile.username}
+            online={profile.is_online}
+            size="hero"
+            shape="rounded"
+          />
+        </button>
 
         <h2 id="partner-profile-title">
           {profile.display_name || profile.username}
@@ -126,10 +159,33 @@ export default function PartnerProfileDialog({
         )}
 
         {isContact ? (
-          <div className="partner-profile__contact-saved">
-            <UserCheck size={16} />
-            В контактах
-          </div>
+          <>
+            <div className="partner-profile__contact-saved">
+              <UserCheck size={16} />
+              В контактах
+            </div>
+            <button
+              className="partner-profile__remove-contact"
+              type="button"
+              disabled={contactAction === 'removing'}
+              onClick={() => void removeContact()}
+            >
+              {contactAction === 'removing'
+                ? 'Удаляем…'
+                : confirmContactRemoval
+                  ? 'Подтвердить удаление'
+                  : 'Удалить из контактов'}
+            </button>
+            {confirmContactRemoval && contactAction !== 'removing' && (
+              <button
+                className="partner-profile__cancel-removal"
+                type="button"
+                onClick={() => setConfirmContactRemoval(false)}
+              >
+                Отмена
+              </button>
+            )}
+          </>
         ) : (
           <button
             className="partner-profile__add-contact"
@@ -145,12 +201,21 @@ export default function PartnerProfileDialog({
         <button
           className="partner-profile__message"
           type="button"
-          onClick={onClose}
+          disabled={startingChat}
+          onClick={() => void startChat()}
         >
           <MessageCircle size={17} />
-          Вернуться к сообщениям
+          {startingChat ? 'Открываем чат…' : 'Написать сообщение'}
         </button>
       </section>
+      {avatarPreviewOpen && (
+        <AvatarPreviewDialog
+          avatarUrl={profile.avatar_url}
+          displayName={profile.display_name}
+          username={profile.username}
+          onClose={() => setAvatarPreviewOpen(false)}
+        />
+      )}
     </div>
   );
 }

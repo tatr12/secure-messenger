@@ -15,6 +15,8 @@ import {
   getPublicKeyFingerprint,
 } from '../../../../crypto';
 import { isSafeAvatarDataUrl } from '../../../../avatarImage';
+import AvatarPreviewDialog from '../../../../ui/AvatarPreviewDialog/AvatarPreviewDialog';
+import UserAvatar from '../../../../ui/UserAvatar/UserAvatar';
 
 import './AccountCenter.css';
 
@@ -103,6 +105,7 @@ export default function AccountCenter({
   const [rotationPassword, setRotationPassword] = useState('');
   const [confirmRotation, setConfirmRotation] = useState(false);
   const [rotatingKey, setRotatingKey] = useState(false);
+  const [avatarPreviewOpen, setAvatarPreviewOpen] = useState(false);
   const avatarInputRef = useRef(null);
   const details = viewDetails[activeView];
   const hasOtherSessions = sessions.some((session) => !session.current);
@@ -273,13 +276,22 @@ export default function AccountCenter({
           {activeView === 'profile' && (
             <div className="account-profile">
               <div className="account-profile__hero">
-                <div className="account-profile__avatar">
-                  {hasAvatar ? (
-                    <img src={profile.avatarUrl} alt="Ваш аватар" />
-                  ) : (
-                    profile.displayName?.[0] || profile.username?.[0] || 'V'
-                  )}
-                </div>
+                <button
+                  className="account-profile__avatar"
+                  type="button"
+                  disabled={!hasAvatar}
+                  title={hasAvatar ? 'Открыть фото профиля' : undefined}
+                  onClick={() => setAvatarPreviewOpen(true)}
+                >
+                  <UserAvatar
+                    avatarUrl={profile.avatarUrl}
+                    displayName={profile.displayName}
+                    username={profile.username}
+                    online
+                    size="lg"
+                    shape="rounded"
+                  />
+                </button>
                 <div>
                   <h3>{profile.displayName || profile.username}</h3>
                   <p>@{profile.username}</p>
@@ -325,13 +337,21 @@ export default function AccountCenter({
                 </div>
 
                 <div className="account-settings__avatar-control">
-                  <div className="account-settings__avatar-preview">
-                    {hasAvatar ? (
-                      <img src={profile.avatarUrl} alt="Ваш аватар" />
-                    ) : (
-                      profile.displayName?.[0] || profile.username?.[0] || 'V'
-                    )}
-                  </div>
+                  <button
+                    className="account-settings__avatar-preview"
+                    type="button"
+                    disabled={!hasAvatar}
+                    title={hasAvatar ? 'Открыть фото профиля' : undefined}
+                    onClick={() => setAvatarPreviewOpen(true)}
+                  >
+                    <UserAvatar
+                      avatarUrl={profile.avatarUrl}
+                      displayName={profile.displayName}
+                      username={profile.username}
+                      size="sm"
+                      shape="rounded"
+                    />
+                  </button>
                   <div>
                     <strong>Фото профиля</strong>
                     <p>Выберите изображение из галереи. Оно будет уменьшено перед загрузкой.</p>
@@ -592,6 +612,14 @@ export default function AccountCenter({
           )}
         </div>
       </section>
+      {avatarPreviewOpen && (
+        <AvatarPreviewDialog
+          avatarUrl={profile.avatarUrl}
+          displayName={profile.displayName}
+          username={profile.username}
+          onClose={() => setAvatarPreviewOpen(false)}
+        />
+      )}
     </div>
   );
 }

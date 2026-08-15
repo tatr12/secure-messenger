@@ -1,5 +1,6 @@
 import { MessageCircle, Search, Trash2, UserPlus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import UserAvatar from '../../../../ui/UserAvatar/UserAvatar';
 
 import './ContactsPanel.css';
 
@@ -81,10 +82,12 @@ export default function ContactsPanel({
                       title={`Открыть профиль @${user.username}`}
                       onClick={() => onOpenProfile?.(user.username)}
                     >
-                      <span className="contacts-panel__avatar">
-                        {contactName(user)[0]?.toUpperCase() || 'V'}
-                        {user.is_online && <span aria-label="В сети" />}
-                      </span>
+                      <UserAvatar
+                        avatarUrl={user.avatar_url}
+                        displayName={contactName(user)}
+                        username={user.username}
+                        online={user.is_online}
+                      />
                       <span className="contacts-panel__identity">
                         <strong>{contactName(user)}</strong>
                         <span>@{user.username}</span>
@@ -148,10 +151,12 @@ export default function ContactsPanel({
                     title={`Открыть профиль @${contact.username}`}
                     onClick={() => onOpenProfile?.(contact.username)}
                   >
-                    <span className="contacts-panel__avatar">
-                      {contactName(contact)[0]?.toUpperCase() || 'V'}
-                      {contact.is_online && <span aria-label="В сети" />}
-                    </span>
+                    <UserAvatar
+                      avatarUrl={contact.avatar_url}
+                      displayName={contactName(contact)}
+                      username={contact.username}
+                      online={contact.is_online}
+                    />
                     <span className="contacts-panel__identity">
                       <strong>{contactName(contact)}</strong>
                       <span>@{contact.username}</span>

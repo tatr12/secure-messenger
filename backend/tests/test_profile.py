@@ -85,3 +85,40 @@ def test_authenticated_avatar_update_returns_only_the_saved_data_url(monkeypatch
 
     assert payload == {"avatar_url": avatar_url}
     assert response.headers["cache-control"] == "no-store"
+
+
+def test_user_search_returns_public_avatar_data(monkeypatch):
+    avatar_url = "data:image/png;base64,iVBORw0KGgoAAAAAAAAAAA=="
+    user = SimpleNamespace(
+        username="bob",
+        display_name="Bob",
+        bio="Available",
+        avatar_url=avatar_url,
+    )
+
+    class FakeUserRepository:
+        def __init__(self, _db):
+            pass
+
+        async def search_users(self, query, exclude):
+            assert (query, exclude) == ("bo", "alice")
+            return [user]
+
+    async def check_online(username):
+        assert username == user.username
+        return True
+
+    monkeypatch.setattr(auth, "UserRepository", FakeUserRepository)
+    monkeypatch.setattr(auth.redis_mgr, "check_online", check_online)
+
+    payload = asyncio.run(auth.search_users(q="bo", exclude="alice", db=object()))
+
+    assert payload == [
+        {
+            "username": "bob",
+            "display_name": "Bob",
+            "bio": "Available",
+            "avatar_url": avatar_url,
+            "is_online": True,
+        }
+    ]

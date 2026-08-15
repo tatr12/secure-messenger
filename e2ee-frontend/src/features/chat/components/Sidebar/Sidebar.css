@@ -92,3 +92,7 @@
   background: var(--color-surface-soft);
   color: var(--color-text-secondary);
 }
+
+.sidebar__profile .user-avatar {
+  --user-avatar-size: 34px;
+}

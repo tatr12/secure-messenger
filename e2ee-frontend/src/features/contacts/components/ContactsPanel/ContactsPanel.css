@@ -118,31 +118,6 @@
   box-shadow: 0 8px 28px rgba(20, 20, 22, 0.025);
 }
 
-.contacts-panel__avatar {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: linear-gradient(145deg, #eeeeef, #d8d8dc);
-  color: #424247;
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.contacts-panel__avatar span {
-  position: absolute;
-  right: 0;
-  bottom: 1px;
-  width: 11px;
-  height: 11px;
-  border: 2px solid #fff;
-  border-radius: 50%;
-  background: var(--color-success);
-}
-
 .contacts-panel__profile-target {
   min-width: 0;
   flex: 1;
