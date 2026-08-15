@@ -19,9 +19,12 @@ import {
 import {
   createVoiceFileName,
   formatRecordingDuration,
+  getVoiceSignalLevel,
+  hasVoiceSignal,
   MAX_VOICE_RECORDING_MS,
   selectVoiceMimeType,
 } from '../../../../voiceRecording';
+import VoicePlayer from '../VoicePlayer/VoicePlayer';
 
 import './Composer.css';
 
@@ -41,6 +44,7 @@ export default function Composer({
   const [submitting, setSubmitting] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordingDuration, setRecordingDuration] = useState(0);
+  const [microphoneLevel, setMicrophoneLevel] = useState(0);
   const fileInputRef = useRef(null);
   const selectedFilePreviewUrlRef = useRef('');
   const mediaRecorderRef = useRef(null);
@@ -48,6 +52,11 @@ export default function Composer({
   const recordingChunksRef = useRef([]);
   const recordingStartedAtRef = useRef(0);
   const recordingTimerRef = useRef(null);
+  const microphoneMonitorTimerRef = useRef(null);
+  const microphoneAudioContextRef = useRef(null);
+  const microphoneSourceRef = useRef(null);
+  const microphoneAnalyserRef = useRef(null);
+  const microphoneSignalDetectedRef = useRef(false);
   const discardRecordingRef = useRef(false);
   const isMountedRef = useRef(true);
   const busy = uploading || submitting || disabled;
@@ -74,6 +83,55 @@ export default function Composer({
     }
   };
 
+  const stopMicrophoneMonitor = () => {
+    if (microphoneMonitorTimerRef.current) {
+      window.clearInterval(microphoneMonitorTimerRef.current);
+      microphoneMonitorTimerRef.current = null;
+    }
+    microphoneSourceRef.current?.disconnect();
+    microphoneAnalyserRef.current?.disconnect();
+    microphoneSourceRef.current = null;
+    microphoneAnalyserRef.current = null;
+
+    const audioContext = microphoneAudioContextRef.current;
+    microphoneAudioContextRef.current = null;
+    if (audioContext && audioContext.state !== 'closed') {
+      void audioContext.close().catch(() => {});
+    }
+    if (isMountedRef.current) setMicrophoneLevel(0);
+  };
+
+  const startMicrophoneMonitor = (stream) => {
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) return;
+
+    try {
+      const audioContext = new AudioContextConstructor();
+      const source = audioContext.createMediaStreamSource(stream);
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.7;
+      const samples = new Uint8Array(analyser.fftSize);
+      source.connect(analyser);
+      microphoneAudioContextRef.current = audioContext;
+      microphoneSourceRef.current = source;
+      microphoneAnalyserRef.current = analyser;
+      void audioContext.resume().catch((error) => {
+        console.warn('[Voice] Не удалось запустить индикатор микрофона', error);
+      });
+
+      microphoneMonitorTimerRef.current = window.setInterval(() => {
+        analyser.getByteTimeDomainData(samples);
+        const level = getVoiceSignalLevel(samples);
+        if (hasVoiceSignal(level)) microphoneSignalDetectedRef.current = true;
+        if (isMountedRef.current) setMicrophoneLevel(level);
+      }, 100);
+    } catch (error) {
+      stopMicrophoneMonitor();
+      console.warn('[Voice] Не удалось измерить уровень микрофона', error);
+    }
+  };
+
   const stopRecordingStream = () => {
     mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
     mediaStreamRef.current = null;
@@ -94,6 +152,7 @@ export default function Composer({
       mediaRecorderRef.current = null;
       recordingChunksRef.current = [];
       stopRecordingStream();
+      stopMicrophoneMonitor();
       if (selectedFilePreviewUrlRef.current) {
         URL.revokeObjectURL(selectedFilePreviewUrlRef.current);
       }
@@ -136,7 +195,7 @@ export default function Composer({
     }
     revokeSelectedFilePreview();
     setSelectedFile(file);
-    if (isPreviewableImage(file)) {
+    if (isPreviewableImage(file) || isPlayableVoiceMessage(file)) {
       const objectUrl = URL.createObjectURL(file);
       selectedFilePreviewUrlRef.current = objectUrl;
       setSelectedFilePreviewUrl(objectUrl);
@@ -152,6 +211,7 @@ export default function Composer({
       return;
     }
     stopRecordingStream();
+    stopMicrophoneMonitor();
     if (isMountedRef.current) {
       setRecording(false);
       setRecordingDuration(0);
@@ -180,7 +240,16 @@ export default function Composer({
         return;
       }
 
+      const microphoneTrack = stream.getAudioTracks()[0];
+      if (!microphoneTrack || microphoneTrack.readyState !== 'live') {
+        stream.getTracks().forEach((track) => track.stop());
+        setFileError('Выбранный микрофон недоступен');
+        return;
+      }
+      microphoneTrack.enabled = true;
       mediaStreamRef.current = stream;
+      microphoneSignalDetectedRef.current = false;
+      startMicrophoneMonitor(stream);
       const mimeType = selectVoiceMimeType(MediaRecorder.isTypeSupported);
       const recorder = mimeType
         ? new MediaRecorder(stream, { mimeType })
@@ -195,16 +264,25 @@ export default function Composer({
       recorder.onstop = () => {
         const chunks = recordingChunksRef.current;
         const discarded = discardRecordingRef.current;
+        const hadVoiceSignal = microphoneSignalDetectedRef.current;
+        const recordedFor = Date.now() - recordingStartedAtRef.current;
         const recordedMimeType = recorder.mimeType || mimeType || 'audio/webm';
         recordingChunksRef.current = [];
         mediaRecorderRef.current = null;
         clearRecordingTimer();
         stopRecordingStream();
+        stopMicrophoneMonitor();
 
         if (!isMountedRef.current) return;
         setRecording(false);
         setRecordingDuration(0);
         if (discarded) return;
+        if (recordedFor >= 750 && !hadVoiceSignal) {
+          setFileError(
+            'Микрофон не передал звук. Проверьте доступ и выбранное устройство.',
+          );
+          return;
+        }
 
         const blob = new Blob(chunks, { type: recordedMimeType });
         if (blob.size < 1) {
@@ -229,6 +307,7 @@ export default function Composer({
       }, 250);
     } catch (error) {
       stopRecordingStream();
+      stopMicrophoneMonitor();
       mediaRecorderRef.current = null;
       console.warn('[Voice] Не удалось получить доступ к микрофону', error);
       setFileError('Не удалось получить доступ к микрофону');
@@ -272,6 +351,13 @@ export default function Composer({
         <div className="composer__voice-recording" role="status">
           <span className="composer__voice-recording-dot" />
           <strong>Запись голосового сообщения</strong>
+          <span className="composer__voice-level" aria-hidden="true">
+            <span
+              style={{
+                transform: `scaleX(${Math.max(0.04, microphoneLevel)})`,
+              }}
+            />
+          </span>
           <time>{formatRecordingDuration(recordingDuration)}</time>
           <button
             type="button"
@@ -285,13 +371,22 @@ export default function Composer({
       )}
 
       {(selectedFile || fileError) && (
-        <div className={`composer__attachment ${fileError ? 'has-error' : ''}`}>
-          {selectedFilePreviewUrl && (
+        <div
+          className={`composer__attachment ${fileError ? 'has-error' : ''} ${
+            isPlayableVoiceMessage(selectedFile) ? 'is-voice' : ''
+          }`}
+        >
+          {selectedFilePreviewUrl && isPreviewableImage(selectedFile) && (
             <img
               className="composer__attachment-preview"
               src={selectedFilePreviewUrl}
               alt="Предпросмотр выбранного изображения"
             />
+          )}
+          {selectedFilePreviewUrl && isPlayableVoiceMessage(selectedFile) && (
+            <div className="composer__voice-preview">
+              <VoicePlayer src={selectedFilePreviewUrl} />
+            </div>
           )}
           <div>
             <strong>

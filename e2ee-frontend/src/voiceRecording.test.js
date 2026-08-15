@@ -4,6 +4,8 @@ import test from 'node:test';
 import {
   createVoiceFileName,
   formatRecordingDuration,
+  getVoiceSignalLevel,
+  hasVoiceSignal,
   MAX_VOICE_RECORDING_MS,
   selectVoiceMimeType,
   voiceFileExtension,
@@ -29,4 +31,13 @@ test('recording duration is formatted for the composer UI', () => {
 
 test('voice recording has a bounded in-memory duration', () => {
   assert.equal(MAX_VOICE_RECORDING_MS, 240_000);
+});
+
+test('voice signal meter ignores silence and detects a microphone signal', () => {
+  assert.equal(getVoiceSignalLevel(new Uint8Array([128, 128, 128])), 0);
+  assert.equal(hasVoiceSignal(0), false);
+  assert.equal(
+    hasVoiceSignal(getVoiceSignalLevel(new Uint8Array([64, 192]))),
+    true,
+  );
 });

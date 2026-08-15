@@ -5,6 +5,7 @@ const VOICE_MIME_CANDIDATES = [
 ];
 
 export const MAX_VOICE_RECORDING_MS = 4 * 60 * 1000;
+export const MINIMUM_VOICE_SIGNAL_LEVEL = 0.02;
 
 export function selectVoiceMimeType(isTypeSupported) {
   if (typeof isTypeSupported !== 'function') return '';
@@ -30,4 +31,19 @@ export function formatRecordingDuration(milliseconds) {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = String(totalSeconds % 60).padStart(2, '0');
   return `${minutes}:${seconds}`;
+}
+
+export function getVoiceSignalLevel(samples) {
+  if (!samples?.length) return 0;
+
+  let sum = 0;
+  for (const sample of samples) {
+    const amplitude = (Number(sample) - 128) / 128;
+    sum += amplitude * amplitude;
+  }
+  return Math.min(1, Math.sqrt(sum / samples.length) * 8);
+}
+
+export function hasVoiceSignal(level) {
+  return Number(level) >= MINIMUM_VOICE_SIGNAL_LEVEL;
 }
