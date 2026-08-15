@@ -126,3 +126,38 @@ class ChannelPostTable(Base):
         default=datetime.utcnow,
         nullable=False,
     )
+
+
+class ChannelPostReactionTable(Base):
+    """One audience reaction per user for each channel publication."""
+
+    __tablename__ = "channel_post_reactions"
+    __table_args__ = (
+        UniqueConstraint(
+            "post_id",
+            "user_id",
+            name="uq_channel_post_reactions_post_user",
+        ),
+        CheckConstraint(
+            "reaction IN ('like', 'dislike')",
+            name="ck_channel_post_reactions_reaction",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    post_id: Mapped[int] = mapped_column(
+        ForeignKey("channel_posts.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    reaction: Mapped[str] = mapped_column(String(8), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=datetime.utcnow,
+        nullable=False,
+    )

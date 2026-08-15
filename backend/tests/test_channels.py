@@ -8,7 +8,11 @@ from pydantic import ValidationError
 
 from app.dependencies import get_current_user
 from app.routers import channels
-from app.schemas import CreateChannelPostSchema, CreateChannelSchema
+from app.schemas import (
+    CreateChannelPostSchema,
+    CreateChannelSchema,
+    UpdateChannelPostReactionSchema,
+)
 
 
 def make_user(**overrides):
@@ -219,6 +223,11 @@ def test_only_owner_or_admin_can_publish_and_retries_are_idempotent(monkeypatch)
             assert data.client_post_id == "post-1"
             return post, False
 
+        async def get_post_reaction_summaries(self, post_ids, user_id):
+            assert post_ids == [post.id]
+            assert user_id == current_user.id
+            return {post.id: {"likes": 0, "dislikes": 0, "my_reaction": None}}
+
     monkeypatch.setattr(channels, "ChannelRepository", FakeChannelRepository)
     response = Response(status_code=201)
 
@@ -236,7 +245,10 @@ def test_only_owner_or_admin_can_publish_and_retries_are_idempotent(monkeypatch)
     )
 
     assert response.status_code == 200
-    assert payload["author"]["username"] == current_user.username
+    assert payload["channel"] == {"slug": channel.slug, "title": channel.title}
+    assert "author" not in payload
+    assert payload["likes"] == 0
+    assert payload["dislikes"] == 0
 
     owner_membership.role = "subscriber"
     with pytest.raises(HTTPException) as error:
@@ -250,6 +262,108 @@ def test_only_owner_or_admin_can_publish_and_retries_are_idempotent(monkeypatch)
             )
         )
     assert error.value.status_code == 403
+
+
+def test_channel_posts_hide_publisher_identity_and_include_reaction_summary(
+    monkeypatch,
+):
+    current_user = make_user(id=8, username="bob")
+    channel = make_channel()
+    membership = make_membership(user_id=current_user.id, role="subscriber")
+    post = SimpleNamespace(
+        id=19,
+        body="A channel-signed post",
+        created_at=datetime(2026, 8, 15, 10, 0, tzinfo=UTC),
+    )
+
+    class FakeChannelRepository:
+        def __init__(self, _db):
+            pass
+
+        async def get_by_slug(self, slug):
+            assert slug == channel.slug
+            return channel
+
+        async def get_membership(self, channel_id, user_id):
+            assert (channel_id, user_id) == (channel.id, current_user.id)
+            return membership
+
+        async def list_posts(self, channel_id, *, before_id, limit):
+            assert (channel_id, before_id, limit) == (channel.id, None, 30)
+            return [post]
+
+        async def get_post_reaction_summaries(self, post_ids, user_id):
+            assert (post_ids, user_id) == ([post.id], current_user.id)
+            return {post.id: {"likes": 3, "dislikes": 1, "my_reaction": "like"}}
+
+    monkeypatch.setattr(channels, "ChannelRepository", FakeChannelRepository)
+    response = Response()
+    payload = asyncio.run(
+        channels.list_channel_posts(
+            channel.slug,
+            response=response,
+            before_id=None,
+            limit=30,
+            current_user=current_user,
+            db=object(),
+        )
+    )
+
+    assert payload == [
+        {
+            "id": post.id,
+            "body": post.body,
+            "channel": {"slug": channel.slug, "title": channel.title},
+            "likes": 3,
+            "dislikes": 1,
+            "my_reaction": "like",
+            "created_at": post.created_at,
+        }
+    ]
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_channel_post_reaction_is_limited_to_a_readable_post(monkeypatch):
+    current_user = make_user(id=8, username="bob")
+    channel = make_channel()
+    membership = make_membership(user_id=current_user.id, role="subscriber")
+    post = SimpleNamespace(id=20)
+
+    class FakeChannelRepository:
+        def __init__(self, _db):
+            pass
+
+        async def get_by_slug(self, slug):
+            assert slug == channel.slug
+            return channel
+
+        async def get_membership(self, channel_id, user_id):
+            assert (channel_id, user_id) == (channel.id, current_user.id)
+            return membership
+
+        async def get_post(self, channel_id, post_id):
+            assert (channel_id, post_id) == (channel.id, post.id)
+            return post
+
+        async def toggle_post_reaction(self, post_id, user_id, reaction):
+            assert (post_id, user_id, reaction) == (post.id, current_user.id, "dislike")
+            return {"likes": 2, "dislikes": 5, "my_reaction": "dislike"}
+
+    monkeypatch.setattr(channels, "ChannelRepository", FakeChannelRepository)
+    response = Response()
+    payload = asyncio.run(
+        channels.toggle_channel_post_reaction(
+            channel.slug,
+            post.id,
+            UpdateChannelPostReactionSchema(reaction="dislike"),
+            response=response,
+            current_user=current_user,
+            db=object(),
+        )
+    )
+
+    assert payload == {"likes": 2, "dislikes": 5, "my_reaction": "dislike"}
+    assert response.headers["Cache-Control"] == "no-store"
 
 
 def test_channel_slug_and_post_body_are_validated():

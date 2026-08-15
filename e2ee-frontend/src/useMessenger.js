@@ -42,6 +42,7 @@ import {
   listPublicChannels as listPublicChannelsRequest,
   publishChannelPost as publishChannelPostRequest,
   subscribeToChannel as subscribeToChannelRequest,
+  toggleChannelPostReaction as toggleChannelPostReactionRequest,
   unsubscribeFromChannel as unsubscribeFromChannelRequest,
 } from './channelsApi';
 import {
@@ -1372,6 +1373,43 @@ export function useMessenger() {
       if (lifecycle.isActive(sessionGeneration)) {
         console.error('[Channels] Не удалось опубликовать запись', error);
         showNotification(error.message || 'Не удалось опубликовать запись.', 'error');
+      }
+      return null;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setChannelActions((current) => {
+          const next = { ...current };
+          delete next[actionKey];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function toggleChannelPostReaction(slug, postId, reaction) {
+    if (!slug || !Number.isInteger(postId)) return null;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return null;
+
+    const actionKey = `reaction:${slug}:${postId}`;
+    setChannelActions((current) => ({ ...current, [actionKey]: 'updating' }));
+    try {
+      const summary = await requestChannelApi(
+        () => toggleChannelPostReactionRequest(
+          sessionTokenRef.current,
+          slug,
+          postId,
+          reaction,
+        ),
+        sessionGeneration,
+      );
+      return lifecycle.isActive(sessionGeneration) ? summary : null;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось обновить реакцию', error);
+        showNotification(error.message || 'Не удалось обновить реакцию.', 'error');
       }
       return null;
     } finally {
@@ -3434,7 +3472,7 @@ export function useMessenger() {
     publicChannels, myChannels, channelsLoading, channelActions,
     loadPublicChannels, loadMyChannels, createChannel,
     subscribeToChannel, unsubscribeFromChannel,
-    loadChannelPosts, publishChannelPost,
+    loadChannelPosts, publishChannelPost, toggleChannelPostReaction,
     conversationActions,
     loadContacts, addContact, removeContact,
     sessions, sessionsLoading, loadSessions, revokeDeviceSession,

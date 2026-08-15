@@ -146,3 +146,25 @@ export async function publishChannelPost(
   });
   return parseChannelResponse(response, 'Не удалось опубликовать запись');
 }
+
+export async function toggleChannelPostReaction(
+  accessToken,
+  slug,
+  postId,
+  reaction,
+  fetchImpl = globalThis.fetch,
+) {
+  if (!Number.isInteger(postId) || postId < 1) {
+    throw new ChannelsApiError('Channel post id required');
+  }
+  if (!['like', 'dislike'].includes(reaction)) {
+    throw new ChannelsApiError('Unsupported channel post reaction');
+  }
+  const response = await fetchImpl(`${channelPath(slug)}/posts/${postId}/reaction`, {
+    method: 'PUT',
+    headers: channelHeaders(accessToken, { json: true }),
+    cache: 'no-store',
+    body: JSON.stringify({ reaction }),
+  });
+  return parseChannelResponse(response, 'Не удалось обновить реакцию');
+}

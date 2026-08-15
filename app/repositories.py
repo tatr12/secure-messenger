@@ -12,6 +12,7 @@ from app.models import (
     AuthSessionTable,
     ChatPreferenceTable,
     ChannelMembershipTable,
+    ChannelPostReactionTable,
     ChannelPostTable,
     ChannelTable,
     ContactTable,
@@ -526,18 +527,103 @@ class ChannelRepository:
         *,
         before_id: int | None,
         limit: int,
-    ) -> list[tuple[ChannelPostTable, UserTable]]:
-        stmt = (
-            select(ChannelPostTable, UserTable)
-            .join(UserTable, UserTable.id == ChannelPostTable.author_id)
-            .where(ChannelPostTable.channel_id == channel_id)
-        )
+    ) -> list[ChannelPostTable]:
+        stmt = select(ChannelPostTable).where(ChannelPostTable.channel_id == channel_id)
         if before_id is not None:
             stmt = stmt.where(ChannelPostTable.id < before_id)
         result = await self.db.execute(
             stmt.order_by(ChannelPostTable.id.desc()).limit(limit)
         )
-        return list(reversed(result.all()))
+        return list(reversed(result.scalars().all()))
+
+    async def get_post(
+        self,
+        channel_id: str,
+        post_id: int,
+    ) -> ChannelPostTable | None:
+        result = await self.db.execute(
+            select(ChannelPostTable).where(
+                ChannelPostTable.channel_id == channel_id,
+                ChannelPostTable.id == post_id,
+            )
+        )
+        return result.scalars().first()
+
+    async def get_post_reaction_summaries(
+        self,
+        post_ids: list[int],
+        user_id: int,
+    ) -> dict[int, dict[str, int | str | None]]:
+        summaries: dict[int, dict[str, int | str | None]] = {
+            post_id: {"likes": 0, "dislikes": 0, "my_reaction": None}
+            for post_id in post_ids
+        }
+        if not summaries:
+            return summaries
+
+        counts_result = await self.db.execute(
+            select(
+                ChannelPostReactionTable.post_id,
+                ChannelPostReactionTable.reaction,
+                func.count(ChannelPostReactionTable.id),
+            )
+            .where(ChannelPostReactionTable.post_id.in_(post_ids))
+            .group_by(
+                ChannelPostReactionTable.post_id,
+                ChannelPostReactionTable.reaction,
+            )
+        )
+        for post_id, reaction, count in counts_result.all():
+            summaries[post_id]["likes" if reaction == "like" else "dislikes"] = count
+
+        current_user_result = await self.db.execute(
+            select(
+                ChannelPostReactionTable.post_id,
+                ChannelPostReactionTable.reaction,
+            ).where(
+                ChannelPostReactionTable.post_id.in_(post_ids),
+                ChannelPostReactionTable.user_id == user_id,
+            )
+        )
+        for post_id, reaction in current_user_result.all():
+            summaries[post_id]["my_reaction"] = reaction
+        return summaries
+
+    async def toggle_post_reaction(
+        self,
+        post_id: int,
+        user_id: int,
+        reaction: str,
+    ) -> dict[str, int | str | None]:
+        # Serializing writes per post keeps the unique user/post reaction invariant
+        # stable even when a user taps quickly from multiple browser tabs.
+        await self.db.execute(
+            select(ChannelPostTable.id)
+            .where(ChannelPostTable.id == post_id)
+            .with_for_update()
+        )
+        existing_result = await self.db.execute(
+            select(ChannelPostReactionTable).where(
+                ChannelPostReactionTable.post_id == post_id,
+                ChannelPostReactionTable.user_id == user_id,
+            )
+        )
+        existing = existing_result.scalars().first()
+        if existing is None:
+            self.db.add(
+                ChannelPostReactionTable(
+                    post_id=post_id,
+                    user_id=user_id,
+                    reaction=reaction,
+                )
+            )
+        elif existing.reaction == reaction:
+            await self.db.delete(existing)
+        else:
+            existing.reaction = reaction
+
+        await self.db.commit()
+        return (await self.get_post_reaction_summaries([post_id], user_id))[post_id]
 
 
 class MessageRepository:

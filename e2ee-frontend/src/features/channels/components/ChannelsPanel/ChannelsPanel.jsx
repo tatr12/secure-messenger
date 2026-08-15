@@ -7,12 +7,12 @@ import {
   Plus,
   Search,
   Send,
+  ThumbsDown,
+  ThumbsUp,
   Users,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-
-import UserAvatar from '../../../../ui/UserAvatar/UserAvatar';
 
 import './ChannelsPanel.css';
 
@@ -116,6 +116,7 @@ export default function ChannelsPanel({
   onUnsubscribe,
   onLoadPosts,
   onPublishPost,
+  onTogglePostReaction,
 }) {
   const [mode, setMode] = useState('discover');
   const [search, setSearch] = useState('');
@@ -244,6 +245,18 @@ export default function ChannelsPanel({
     setPostBody('');
   };
 
+  const togglePostReaction = async (post, reaction) => {
+    if (!selectedChannel || !post?.id) return;
+
+    const targetSlug = selectedChannel.slug;
+    const summary = await onTogglePostReaction?.(targetSlug, post.id, reaction);
+    if (!summary || selectedChannelSlugRef.current !== targetSlug) return;
+
+    setPosts((current) => current.map((item) => (
+      item.id === post.id ? { ...item, ...summary } : item
+    )));
+  };
+
   if (selectedChannel) {
     return (
       <section className="channels-panel channels-panel--feed">
@@ -319,19 +332,35 @@ export default function ChannelsPanel({
           )}
           {posts.map((post) => (
             <article className="channels-panel__post" key={post.id}>
-              <div className="channels-panel__post-author">
-                <UserAvatar
-                  avatarUrl={post.author?.avatar_url}
-                  displayName={post.author?.display_name}
-                  username={post.author?.username}
-                  size="sm"
-                />
+              <div className="channels-panel__post-channel">
+                <div className="channels-panel__post-mark" aria-hidden="true">
+                  <Megaphone size={16} strokeWidth={2} />
+                </div>
                 <div>
-                  <strong>{post.author?.display_name || post.author?.username}</strong>
+                  <strong>{post.channel?.title || selectedChannel.title}</strong>
                   <span>{formatPostTime(post.created_at)}</span>
                 </div>
               </div>
               <p>{post.body}</p>
+              <div className="channels-panel__post-reactions" aria-label="Реакции">
+                {[
+                  { type: 'like', label: 'Нравится', Icon: ThumbsUp, count: post.likes },
+                  { type: 'dislike', label: 'Не нравится', Icon: ThumbsDown, count: post.dislikes },
+                ].map(({ type, label, Icon, count }) => (
+                  <button
+                    className={post.my_reaction === type ? 'is-active' : ''}
+                    type="button"
+                    key={type}
+                    aria-label={label}
+                    aria-pressed={post.my_reaction === type}
+                    disabled={Boolean(actions[`reaction:${selectedChannel.slug}:${post.id}`])}
+                    onClick={() => void togglePostReaction(post, type)}
+                  >
+                    <Icon size={15} strokeWidth={2} />
+                    <span>{formatCount(count)}</span>
+                  </button>
+                ))}
+              </div>
             </article>
           ))}
         </div>

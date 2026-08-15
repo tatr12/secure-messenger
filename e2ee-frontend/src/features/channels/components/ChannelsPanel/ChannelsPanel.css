@@ -13,7 +13,7 @@
 .channels-panel__card-meta,
 .channels-panel__card-action,
 .channels-panel__summary-meta,
-.channels-panel__post-author,
+.channels-panel__post-channel,
 .channels-panel__tabs,
 .channels-panel__notice,
 .channels-panel__search,
@@ -429,21 +429,31 @@
   box-shadow: 0 8px 26px rgba(20, 20, 22, 0.025);
 }
 
-.channels-panel__post-author {
+.channels-panel__post-channel {
   gap: 9px;
 }
 
-.channels-panel__post-author > div:last-child {
+.channels-panel__post-mark {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 10px;
+  background: #eceeff;
+  color: #5965c2;
+}
+
+.channels-panel__post-channel > div:last-child {
   display: grid;
   gap: 1px;
 }
 
-.channels-panel__post-author strong {
+.channels-panel__post-channel strong {
   color: var(--color-text);
   font-size: 13px;
 }
 
-.channels-panel__post-author span {
+.channels-panel__post-channel span {
   color: var(--color-text-muted);
   font-size: 11px;
 }
@@ -455,6 +465,48 @@
   line-height: 1.52;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.channels-panel__post-reactions {
+  display: flex;
+  gap: 7px;
+  margin-top: 14px;
+}
+
+.channels-panel__post-reactions button {
+  display: inline-flex;
+  min-width: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #dfe0e7;
+  border-radius: 10px;
+  background: #f8f8fa;
+  color: #777982;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.channels-panel__post-reactions button:hover:not(:disabled) {
+  border-color: #adb4e2;
+  background: #f0f1ff;
+  color: #5965c2;
+}
+
+.channels-panel__post-reactions button.is-active {
+  border-color: #7a84d6;
+  background: #e8eaff;
+  color: #4e5dbd;
+}
+
+.channels-panel__post-reactions button:disabled {
+  cursor: wait;
+  opacity: 0.58;
 }
 
 .channels-panel__composer {

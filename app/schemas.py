@@ -279,6 +279,10 @@ class CreateChannelPostSchema(BaseModel):
         return clean_value
 
 
+class UpdateChannelPostReactionSchema(BaseModel):
+    reaction: Literal["like", "dislike"]
+
+
 class ChannelOwnerSchema(BaseModel):
     username: str
     display_name: str
@@ -307,8 +311,22 @@ class ChannelMembershipResponseSchema(BaseModel):
     joined_at: datetime
 
 
+class ChannelPostChannelSchema(BaseModel):
+    slug: str
+    title: str
+
+
 class ChannelPostResponseSchema(BaseModel):
     id: int
     body: str
-    author: ChannelOwnerSchema
+    channel: ChannelPostChannelSchema
+    likes: int
+    dislikes: int
+    my_reaction: Literal["like", "dislike"] | None
     created_at: datetime
+
+
+class ChannelPostReactionResponseSchema(BaseModel):
+    likes: int
+    dislikes: int
+    my_reaction: Literal["like", "dislike"] | None

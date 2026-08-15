@@ -6,14 +6,32 @@ from app.dependencies import get_current_user
 from app.repositories import ChannelRepository, ChannelSlugConflictError, UserRepository
 from app.schemas import (
     ChannelMembershipResponseSchema,
+    ChannelPostReactionResponseSchema,
     ChannelPostResponseSchema,
     ChannelResponseSchema,
     CreateChannelPostSchema,
     CreateChannelSchema,
+    UpdateChannelPostReactionSchema,
 )
 
 router = APIRouter(prefix="/channels", tags=["Channels"])
 PUBLISHER_ROLES = {"owner", "admin"}
+
+
+def _serialize_post(post, channel, reaction_summary: dict | None = None) -> dict:
+    summary = reaction_summary or {}
+    return {
+        "id": post.id,
+        "body": post.body,
+        "channel": {
+            "slug": channel.slug,
+            "title": channel.title,
+        },
+        "likes": summary.get("likes", 0),
+        "dislikes": summary.get("dislikes", 0),
+        "my_reaction": summary.get("my_reaction"),
+        "created_at": post.created_at,
+    }
 
 
 async def _serialize_channel(
@@ -239,18 +257,13 @@ async def list_channel_posts(
         before_id=before_id,
         limit=limit,
     )
+    reaction_summaries = await repository.get_post_reaction_summaries(
+        [post.id for post in posts],
+        current_user.id,
+    )
     return [
-        {
-            "id": post.id,
-            "body": post.body,
-            "author": {
-                "username": author.username,
-                "display_name": author.display_name,
-                "avatar_url": author.avatar_url,
-            },
-            "created_at": post.created_at,
-        }
-        for post, author in posts
+        _serialize_post(post, channel, reaction_summaries.get(post.id))
+        for post in posts
     ]
 
 
@@ -275,13 +288,31 @@ async def publish_channel_post(
     post, created = await repository.create_post(channel.id, current_user.id, data)
     if not created:
         response.status_code = status.HTTP_200_OK
-    return {
-        "id": post.id,
-        "body": post.body,
-        "author": {
-            "username": current_user.username,
-            "display_name": current_user.display_name,
-            "avatar_url": current_user.avatar_url,
-        },
-        "created_at": post.created_at,
-    }
+    reaction_summaries = await repository.get_post_reaction_summaries(
+        [post.id],
+        current_user.id,
+    )
+    return _serialize_post(post, channel, reaction_summaries.get(post.id))
+
+
+@router.put(
+    "/{slug}/posts/{post_id}/reaction",
+    response_model=ChannelPostReactionResponseSchema,
+)
+async def toggle_channel_post_reaction(
+    slug: str,
+    post_id: int,
+    data: UpdateChannelPostReactionSchema,
+    response: Response,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    repository = ChannelRepository(db)
+    channel, _ = await _get_readable_channel(repository, slug, current_user)
+    post = await repository.get_post(channel.id, post_id)
+    if post is None:
+        raise HTTPException(status_code=404, detail="Channel post not found")
+    return await repository.toggle_post_reaction(
+        post.id, current_user.id, data.reaction
+    )

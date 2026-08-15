@@ -7,6 +7,7 @@ import {
   listChannelPosts,
   listPublicChannels,
   subscribeToChannel,
+  toggleChannelPostReaction,
   unsubscribeFromChannel,
 } from './channelsApi.js';
 
@@ -85,4 +86,28 @@ test('channel API fails before a request if no active token is present', async (
     listPublicChannels(''),
     (error) => error instanceof ChannelsApiError && error.status === 401,
   );
+});
+
+test('post reactions are bearer-authenticated JSON updates', async () => {
+  let request;
+  const summary = await toggleChannelPostReaction(
+    'session-token',
+    'news today',
+    42,
+    'like',
+    async (url, options) => {
+      request = { url, options };
+      return new Response(JSON.stringify({
+        likes: 4,
+        dislikes: 1,
+        my_reaction: 'like',
+      }), { status: 200 });
+    },
+  );
+
+  assert.deepEqual(summary, { likes: 4, dislikes: 1, my_reaction: 'like' });
+  assert.equal(request.url, '/channels/news%20today/posts/42/reaction');
+  assert.equal(request.options.method, 'PUT');
+  assert.equal(request.options.headers.Authorization, 'Bearer session-token');
+  assert.deepEqual(JSON.parse(request.options.body), { reaction: 'like' });
 });

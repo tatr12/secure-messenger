@@ -292,6 +292,7 @@ export default function ChatPage({ messenger }) {
           onUnsubscribe={messenger.unsubscribeFromChannel}
           onLoadPosts={messenger.loadChannelPosts}
           onPublishPost={messenger.publishChannelPost}
+          onTogglePostReaction={messenger.toggleChannelPostReaction}
         />
       ) : activeSection === 'calls' ? (
         <CallHistoryPanel
