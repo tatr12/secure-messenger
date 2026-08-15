@@ -9,6 +9,7 @@ export default function VoicePlayer({ src }) {
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
+  const [playbackError, setPlaybackError] = useState(false);
   const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const progress = safeDuration
     ? Math.min(100, (currentTime / safeDuration) * 100)
@@ -22,9 +23,13 @@ export default function VoicePlayer({ src }) {
       return;
     }
     try {
+      audio.muted = false;
+      audio.volume = 1;
+      setPlaybackError(false);
       await audio.play();
     } catch {
       setPlaying(false);
+      setPlaybackError(true);
     }
   };
 
@@ -41,11 +46,19 @@ export default function VoicePlayer({ src }) {
       <audio
         ref={audioRef}
         preload="metadata"
+        playsInline
         src={src}
-        onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
+        onLoadedMetadata={(event) => {
+          setDuration(event.currentTarget.duration);
+          setPlaybackError(false);
+        }}
         onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
+        onError={() => {
+          setPlaying(false);
+          setPlaybackError(true);
+        }}
         onEnded={(event) => {
           event.currentTarget.currentTime = 0;
           setCurrentTime(0);
@@ -75,7 +88,11 @@ export default function VoicePlayer({ src }) {
           onChange={seek}
           style={{ '--voice-progress': `${progress}%` }}
         />
-        <span>{formatVoicePlaybackTime(currentTime)} / {formatVoicePlaybackTime(safeDuration)}</span>
+        <span>
+          {playbackError
+            ? 'Не удалось воспроизвести аудио'
+            : `${formatVoicePlaybackTime(currentTime)} / ${formatVoicePlaybackTime(safeDuration)}`}
+        </span>
       </div>
     </div>
   );

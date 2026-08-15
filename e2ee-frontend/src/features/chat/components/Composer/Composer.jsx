@@ -164,7 +164,14 @@ export default function Composer({
 
     setFileError('');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          autoGainControl: true,
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      });
       if (!isMountedRef.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;

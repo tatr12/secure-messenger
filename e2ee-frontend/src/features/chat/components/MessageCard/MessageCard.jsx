@@ -122,6 +122,12 @@ export default function MessageCard({
     !replyTo &&
     !message.forwarded
   );
+  const isVoiceOnly = (
+    isVoiceAttachment &&
+    !String(text ?? '').trim() &&
+    !replyTo &&
+    !message.forwarded
+  );
 
   const releaseAttachmentPreview = () => {
     revokeObjectUrl(dialogPreviewUrlRef);
@@ -257,7 +263,7 @@ export default function MessageCard({
   if (deleted) return null;
 
   return (
-    <article className={`message-card ${isMine ? 'is-mine' : ''} ${isPhotoOnly ? 'is-photo-only' : ''} ${status === 'error' ? 'has-error' : ''}`}>
+    <article className={`message-card ${isMine ? 'is-mine' : ''} ${isPhotoOnly ? 'is-photo-only' : ''} ${isVoiceOnly ? 'is-voice-only' : ''} ${status === 'error' ? 'has-error' : ''}`}>
       {replyTo && !replyTo.deleted && (
         <div className="message-card__reply">
           <strong>
@@ -339,7 +345,6 @@ export default function MessageCard({
                   aria-label="Голосовое сообщение"
                 >
                   <div>
-                    <strong>Голосовое сообщение</strong>
                     {voiceUrl ? (
                       <VoicePlayer key={voiceUrl} src={voiceUrl} />
                     ) : (
