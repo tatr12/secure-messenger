@@ -83,6 +83,7 @@ def test_call_signalling_is_authenticated_and_rebuilds_the_routing_packet():
                     "sdp": "v=0\r\no=- 1 1 IN IP4 127.0.0.1",
                     "unexpected": "ignored",
                 },
+                "media": "video",
             },
             SimpleNamespace(username="alice"),
             FakeUsers(),
@@ -98,6 +99,7 @@ def test_call_signalling_is_authenticated_and_rebuilds_the_routing_packet():
             "type": "offer",
             "sdp": "v=0\r\no=- 1 1 IN IP4 127.0.0.1",
         },
+        "media": "video",
     }
 
 
@@ -143,3 +145,25 @@ def test_call_signalling_rejects_invalid_recipients_and_candidates():
 
     with pytest.raises(CallSignalProtocolError, match="invalid-ice-candidate"):
         asyncio.run(invalid_candidate())
+
+
+def test_call_signalling_rejects_unknown_media_type():
+    class FakeUsers:
+        async def get_by_username(self, _username):
+            return SimpleNamespace(username="bob", is_active=True)
+
+    async def invalid_media():
+        await build_call_signal_packet(
+            {
+                "type": "call_offer",
+                "call_id": "12345678-1234-4234-9234-123456789abc",
+                "to": "bob",
+                "sdp": {"type": "offer", "sdp": "v=0"},
+                "media": "screen",
+            },
+            SimpleNamespace(username="alice"),
+            FakeUsers(),
+        )
+
+    with pytest.raises(CallSignalProtocolError, match="invalid-call-media"):
+        asyncio.run(invalid_media())

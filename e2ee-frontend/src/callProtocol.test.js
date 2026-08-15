@@ -12,13 +12,36 @@ test('call signalling serializes only the expected offer fields', () => {
       callId: CALL_ID.toUpperCase(),
       to: ' Bob ',
       sdp: { type: 'offer', sdp: 'v=0', untrusted: 'ignored' },
+      media: 'video',
     }),
     {
       type: 'call_offer',
       call_id: CALL_ID,
       to: 'bob',
       sdp: { type: 'offer', sdp: 'v=0' },
+      media: 'video',
     },
+  );
+});
+
+test('call signalling keeps old audio calls compatible and rejects unknown media', () => {
+  const audioOffer = buildCallSignal({
+    type: 'call_offer',
+    callId: CALL_ID,
+    to: 'bob',
+    sdp: { type: 'offer', sdp: 'v=0' },
+  });
+  assert.equal(audioOffer?.media, 'audio');
+
+  assert.equal(
+    buildCallSignal({
+      type: 'call_offer',
+      callId: CALL_ID,
+      to: 'bob',
+      sdp: { type: 'offer', sdp: 'v=0' },
+      media: 'screen',
+    }),
+    null,
   );
 });
 

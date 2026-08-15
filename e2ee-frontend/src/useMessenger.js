@@ -599,13 +599,14 @@ export function useMessenger() {
   const audioCall = useAudioCall({
     sendSignal: sendCallSignal,
     notify: showNotification,
-    onCallStarted: ({ peer }) => {
-      recordCallEvent({ peer, phase: 'started' });
+    onCallStarted: ({ peer, mediaType }) => {
+      recordCallEvent({ peer, phase: 'started', mediaType });
     },
-    onCallEnded: ({ peer, durationSeconds }) => {
+    onCallEnded: ({ peer, mediaType, durationSeconds }) => {
       recordCallEvent({
         peer,
         phase: 'ended',
+        mediaType,
         durationSeconds,
       });
     },
@@ -2397,7 +2398,12 @@ export function useMessenger() {
     return envelope.event_id;
   }
 
-  function recordCallEvent({ peer, phase, durationSeconds = null }) {
+  function recordCallEvent({
+    peer,
+    phase,
+    mediaType = 'audio',
+    durationSeconds = null,
+  }) {
     const currentTarget = String(peer || '').trim().toLowerCase();
     const lifecycle = sessionLifecycleRef.current;
     const sessionGeneration = lifecycle.currentGeneration();
@@ -2413,7 +2419,7 @@ export function useMessenger() {
       const eventId = window.crypto.randomUUID();
       enqueueMessageEvent(
         currentTarget,
-        createCallEnvelope({ eventId, phase, durationSeconds }),
+        createCallEnvelope({ eventId, phase, mediaType, durationSeconds }),
       );
       return eventId;
     } catch (error) {
@@ -3139,10 +3145,15 @@ export function useMessenger() {
     contactKeyWarnings,
     audioCall: audioCall.call,
     remoteAudioStream: audioCall.remoteStream,
+    localCallStream: audioCall.localStream,
     startAudioCall: audioCall.startAudioCall,
+    startVideoCall: audioCall.startVideoCall,
     acceptAudioCall: audioCall.acceptAudioCall,
     declineAudioCall: audioCall.declineAudioCall,
     endAudioCall: audioCall.endAudioCall,
+    toggleCallMicrophone: audioCall.toggleMicrophone,
+    shareCallScreen: audioCall.shareScreen,
+    stopCallScreenShare: audioCall.stopScreenShare,
     toasts, showNotification, dismissToast, // Выводим управление пушами наружу
     handleAuth, sendMessage, sendAttachment, downloadAttachment,
     previewAttachment,

@@ -24,7 +24,7 @@ export default function Conversation({
   username,
   onOpenProfile,
   onStartAudioCall,
-  onUnavailableAction,
+  onStartVideoCall,
   onRetryMessage,
   hasOlderMessages,
   historyLoading,
@@ -105,7 +105,7 @@ export default function Conversation({
           searchOpen={searchOpen}
           onToggleSearch={toggleSearch}
           onAudioCall={onStartAudioCall}
-          onVideoCall={() => onUnavailableAction('Видеозвонки')}
+          onVideoCall={onStartVideoCall}
           onOpenProfile={onOpenProfile}
           onOpenMedia={() => setMediaGalleryOpen(true)}
           chatPreference={chatPreference}

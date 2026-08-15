@@ -12,11 +12,18 @@ export const CALL_END_REASONS = new Set([
   'rejected',
 ]);
 
+export const CALL_MEDIA_TYPES = new Set(['audio', 'video']);
+
 const CALL_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function normalizeUsername(value) {
   const username = String(value || '').trim().toLowerCase();
   return username && username.length <= 255 ? username : '';
+}
+
+function normalizeCallMedia(value) {
+  if (value == null) return 'audio';
+  return CALL_MEDIA_TYPES.has(value) ? value : '';
 }
 
 function normalizeSessionDescription(value, expectedType) {
@@ -56,7 +63,15 @@ function normalizeIceCandidate(value) {
   };
 }
 
-export function buildCallSignal({ type, callId, to, sdp, candidate, reason }) {
+export function buildCallSignal({
+  type,
+  callId,
+  to,
+  sdp,
+  candidate,
+  reason,
+  media,
+}) {
   const target = normalizeUsername(to);
   if (!CALL_SIGNAL_TYPES.has(type) || !CALL_ID_PATTERN.test(callId) || !target) {
     return null;
@@ -65,7 +80,10 @@ export function buildCallSignal({ type, callId, to, sdp, candidate, reason }) {
   const packet = { type, call_id: callId.toLowerCase(), to: target };
   if (type === 'call_offer') {
     const description = normalizeSessionDescription(sdp, 'offer');
-    return description ? { ...packet, sdp: description } : null;
+    const callMedia = normalizeCallMedia(media);
+    return description && callMedia
+      ? { ...packet, sdp: description, media: callMedia }
+      : null;
   }
   if (type === 'call_answer') {
     const description = normalizeSessionDescription(sdp, 'answer');
@@ -88,6 +106,7 @@ export function parseIncomingCallSignal(packet) {
     sdp: packet.sdp,
     candidate: packet.candidate,
     reason: packet.reason,
+    media: packet.media,
   });
   return from && normalized ? { ...normalized, from } : null;
 }

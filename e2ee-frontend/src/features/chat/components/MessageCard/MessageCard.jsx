@@ -323,13 +323,15 @@ const MessageCard = forwardRef(function MessageCard({
 
   if (message.type === 'call') {
     const callEnded = message.call?.phase === 'ended';
+    const isVideoCall = message.call?.mediaType === 'video';
+    const callLabel = isVideoCall ? 'Видеозвонок' : 'Аудиозвонок';
     return (
       <article ref={ref} className="call-message">
         <span className={`call-message__icon ${callEnded ? 'is-ended' : ''}`}>
-          {callEnded ? <PhoneOff size={16} /> : <PhoneCall size={16} />}
+          {callEnded ? <PhoneOff size={16} /> : isVideoCall ? <Video size={16} /> : <PhoneCall size={16} />}
         </span>
         <div className="call-message__content">
-          <strong>{callEnded ? 'Аудиозвонок завершён' : message.text}</strong>
+          <strong>{callEnded ? `${callLabel} завершён` : message.text}</strong>
           {callEnded && message.call?.durationLabel && (
             <span>Длительность: {message.call.durationLabel}</span>
           )}

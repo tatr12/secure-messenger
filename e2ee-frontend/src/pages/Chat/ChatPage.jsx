@@ -206,6 +206,7 @@ export default function ChatPage({ messenger }) {
           onVerifyKey={messenger.verifyPartnerKey}
           onStartChat={openChatFromContacts}
           onStartAudioCall={messenger.startAudioCall}
+          onStartVideoCall={messenger.startVideoCall}
           onAddContact={async () => {
             const added = await messenger.addContact(
               messenger.viewingPartnerProfile.username,
@@ -307,12 +308,9 @@ export default function ChatPage({ messenger }) {
               onStartAudioCall={() => {
                 void messenger.startAudioCall(messenger.activeChatUser);
               }}
-              onUnavailableAction={(feature) =>
-                messenger.showNotification(
-                  `${feature} будут реализованы отдельным безопасным этапом.`,
-                  'info',
-                )
-              }
+              onStartVideoCall={() => {
+                void messenger.startVideoCall(messenger.activeChatUser);
+              }}
               sendMessage={(text, options) => (
                 messenger.sendMessage(
                   messenger.activeChatUser,
@@ -423,12 +421,20 @@ export default function ChatPage({ messenger }) {
       <AudioCallDialog
         call={messenger.audioCall}
         remoteStream={messenger.remoteAudioStream}
+        localStream={messenger.localCallStream}
         profile={callPeerProfile}
         onAccept={() => {
           void messenger.acceptAudioCall();
         }}
         onDecline={messenger.declineAudioCall}
         onEnd={messenger.endAudioCall}
+        onToggleMicrophone={messenger.toggleCallMicrophone}
+        onShareScreen={() => {
+          void messenger.shareCallScreen();
+        }}
+        onStopScreenShare={() => {
+          void messenger.stopCallScreenShare();
+        }}
       />
 
     </main>

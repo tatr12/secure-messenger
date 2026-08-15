@@ -131,6 +131,21 @@ test('call start and end records stay encrypted and preserve the duration', () =
   assert.deepEqual(buildUnreadMessageCounts([endMessage], 'bob'), {});
 });
 
+test('video call records preserve their media type for the chat history', () => {
+  const event = parse(
+    createCallEnvelope({
+      eventId: 'video-call-start',
+      phase: 'started',
+      mediaType: 'video',
+    }),
+    { clientId: 'video-call-start' },
+  );
+  const [message] = materializeMessageEvents([event], 'alice');
+
+  assert.equal(message.call.mediaType, 'video');
+  assert.equal(message.text, 'Видеозвонок начался');
+});
+
 test('authorized edits and deletes materialize without exposing server metadata', () => {
   const base = parse(
     createMessageEnvelope({ eventId: 'message-1', text: 'Первый текст' }),

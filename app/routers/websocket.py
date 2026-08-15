@@ -28,6 +28,7 @@ CALL_SIGNAL_TYPES = {
     "call_end",
 }
 CALL_END_REASONS = {"busy", "cancelled", "ended", "rejected"}
+CALL_MEDIA_TYPES = {"audio", "video"}
 MAX_CALL_SDP_CHARS = 16_000
 MAX_CALL_CANDIDATE_CHARS = 2_000
 
@@ -69,6 +70,15 @@ def _parse_call_recipient(value: object, sender_username: str) -> str:
     if not recipient or len(recipient) > 255 or recipient == sender_username:
         raise CallSignalProtocolError("invalid-call-recipient")
     return recipient
+
+
+def _parse_call_media(value: object) -> str:
+    """Use audio for old clients while strictly validating a supplied media type."""
+    if value is None:
+        return "audio"
+    if value not in CALL_MEDIA_TYPES:
+        raise CallSignalProtocolError("invalid-call-media")
+    return value
 
 
 def _parse_session_description(value: object, expected_type: str) -> dict[str, str]:
@@ -138,6 +148,7 @@ async def build_call_signal_packet(
     }
     if signal_type == "call_offer":
         packet["sdp"] = _parse_session_description(data.get("sdp"), "offer")
+        packet["media"] = _parse_call_media(data.get("media"))
     elif signal_type == "call_answer":
         packet["sdp"] = _parse_session_description(data.get("sdp"), "answer")
     elif signal_type == "call_ice_candidate":

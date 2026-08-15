@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   UserCheck,
   UserPlus,
+  Video,
   X,
 } from 'lucide-react';
 
@@ -46,10 +47,11 @@ export default function PartnerProfileDialog({
   onRemoveContact,
   onStartChat,
   onStartAudioCall,
+  onStartVideoCall,
 }) {
   const [avatarPreviewOpen, setAvatarPreviewOpen] = useState(false);
   const [startingChat, setStartingChat] = useState(false);
-  const [startingAudioCall, setStartingAudioCall] = useState(false);
+  const [startingCall, setStartingCall] = useState('');
   const [confirmContactRemoval, setConfirmContactRemoval] = useState(false);
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -68,7 +70,7 @@ export default function PartnerProfileDialog({
   const hasAvatar = isSafeAvatarDataUrl(profile.avatar_url);
 
   const startChat = async () => {
-    if (startingChat || startingAudioCall || !onStartChat) return;
+    if (startingChat || startingCall || !onStartChat) return;
     setStartingChat(true);
     try {
       const started = await onStartChat(profile.username);
@@ -78,19 +80,19 @@ export default function PartnerProfileDialog({
     }
   };
 
-  const startAudioCall = async () => {
-    if (startingChat || startingAudioCall || !onStartChat || !onStartAudioCall) {
+  const startCall = async (type, startCall) => {
+    if (startingChat || startingCall || !onStartChat || !startCall) {
       return;
     }
-    setStartingAudioCall(true);
+    setStartingCall(type);
     try {
       const chatStarted = await onStartChat(profile.username);
       if (!chatStarted) return;
 
-      const callStarted = await onStartAudioCall(profile.username);
+      const callStarted = await startCall(profile.username);
       if (callStarted) onClose();
     } finally {
-      setStartingAudioCall(false);
+      setStartingCall('');
     }
   };
 
@@ -141,7 +143,7 @@ export default function PartnerProfileDialog({
         <div className="partner-profile__quick-actions" aria-label="Действия">
           <button
             type="button"
-            disabled={startingChat || startingAudioCall}
+            disabled={startingChat || Boolean(startingCall)}
             onClick={() => void startChat()}
           >
             <MessageCircle size={20} />
@@ -149,11 +151,19 @@ export default function PartnerProfileDialog({
           </button>
           <button
             type="button"
-            disabled={startingChat || startingAudioCall}
-            onClick={() => void startAudioCall()}
+            disabled={startingChat || Boolean(startingCall)}
+            onClick={() => void startCall('audio', onStartAudioCall)}
           >
             <Phone size={20} />
-            <span>{startingAudioCall ? 'Звоним…' : 'Позвонить'}</span>
+            <span>{startingCall === 'audio' ? 'Звоним…' : 'Позвонить'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={startingChat || Boolean(startingCall)}
+            onClick={() => void startCall('video', onStartVideoCall)}
+          >
+            <Video size={20} />
+            <span>{startingCall === 'video' ? 'Звоним…' : 'Видео'}</span>
           </button>
         </div>
 

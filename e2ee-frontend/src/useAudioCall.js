@@ -8,32 +8,42 @@ const EMPTY_CALL = Object.freeze({
   callId: '',
   peer: '',
   direction: null,
+  mediaType: 'audio',
+  micMuted: false,
+  sharingScreen: false,
 });
 
 function stopStream(stream) {
   stream?.getTracks().forEach((track) => track.stop());
 }
 
-function getMediaErrorMessage(error) {
+function getCallLabel(mediaType) {
+  return mediaType === 'video' ? 'Видеозвонок' : 'Аудиозвонок';
+}
+
+function getMediaErrorMessage(error, mediaType = 'audio') {
+  const deviceName = mediaType === 'video' ? 'микрофону или камере' : 'микрофону';
   if (error?.name === 'NotAllowedError') {
-    return 'Нет доступа к микрофону. Разрешите его в настройках браузера.';
+    return `Нет доступа к ${deviceName}. Разрешите его в настройках браузера.`;
   }
   if (error?.name === 'NotFoundError') {
-    return 'Микрофон не найден.';
+    return mediaType === 'video' ? 'Камера или микрофон не найдены.' : 'Микрофон не найден.';
   }
   if (error?.name === 'NotReadableError') {
-    return 'Микрофон занят другим приложением.';
+    return mediaType === 'video'
+      ? 'Камера или микрофон заняты другим приложением.'
+      : 'Микрофон занят другим приложением.';
   }
   if (error?.message === 'Сигнал вызова не отправлен.') {
-    return 'Не удалось отправить запрос на аудиовызов.';
+    return `Не удалось отправить запрос на ${getCallLabel(mediaType).toLowerCase()}.`;
   }
   if (error?.message === 'Сигнал ответа не отправлен.') {
-    return 'Не удалось подтвердить аудиовызов.';
+    return `Не удалось подтвердить ${getCallLabel(mediaType).toLowerCase()}.`;
   }
-  if (error?.message === 'Аудиовызовы не поддерживаются этим браузером.') {
+  if (error?.message === 'Вызовы не поддерживаются этим браузером.') {
     return error.message;
   }
-  return 'Не удалось подготовить аудиовызов.';
+  return `Не удалось подготовить ${getCallLabel(mediaType).toLowerCase()}.`;
 }
 
 export function useAudioCall({
@@ -44,9 +54,12 @@ export function useAudioCall({
 }) {
   const [call, setCall] = useState(EMPTY_CALL);
   const [remoteStream, setRemoteStream] = useState(null);
+  const [localStream, setLocalStream] = useState(null);
   const callRef = useRef(EMPTY_CALL);
   const peerConnectionRef = useRef(null);
   const localStreamRef = useRef(null);
+  const cameraTrackRef = useRef(null);
+  const screenTrackRef = useRef(null);
   const pendingOfferRef = useRef(null);
   const pendingCandidatesRef = useRef([]);
   const callTimeoutRef = useRef(null);
@@ -88,6 +101,7 @@ export function useAudioCall({
     onCallStartedRef.current?.({
       callId: currentCall.callId,
       peer: currentCall.peer,
+      mediaType: currentCall.mediaType,
     });
   };
 
@@ -106,6 +120,7 @@ export function useAudioCall({
     onCallEndedRef.current?.({
       callId: currentCall.callId,
       peer: currentCall.peer,
+      mediaType: currentCall.mediaType,
       durationSeconds,
     });
   };
@@ -125,8 +140,14 @@ export function useAudioCall({
       peerConnection.close();
     }
 
+    if (screenTrackRef.current) screenTrackRef.current.onended = null;
+    screenTrackRef.current?.stop();
+    cameraTrackRef.current?.stop();
     stopStream(localStreamRef.current);
+    screenTrackRef.current = null;
+    cameraTrackRef.current = null;
     localStreamRef.current = null;
+    setLocalStream(null);
     setRemoteStream(null);
     setCallState(EMPTY_CALL);
   };
@@ -153,7 +174,7 @@ export function useAudioCall({
       sendCallEnd(currentCall, reason);
     }
     resetAudioCall();
-    if (announce) notifyRef.current?.('Аудиовызов завершён.', 'info');
+    if (announce) notifyRef.current?.(`${getCallLabel(currentCall.mediaType)} завершён.`, 'info');
     return true;
   };
 
@@ -198,7 +219,13 @@ export function useAudioCall({
 
     connection.ontrack = (event) => {
       if (callRef.current.callId !== callId) return;
-      event.streams[0]?.getTracks().forEach((track) => incomingStream.addTrack(track));
+      const tracks = event.streams[0]?.getTracks() || [event.track];
+      tracks.forEach((track) => {
+        if (!incomingStream.getTracks().some((current) => current.id === track.id)) {
+          incomingStream.addTrack(track);
+        }
+      });
+      setRemoteStream(new MediaStream(incomingStream.getTracks()));
     };
 
     connection.onconnectionstatechange = () => {
@@ -211,7 +238,7 @@ export function useAudioCall({
         return;
       }
       if (connection.connectionState === 'failed') {
-        notifyRef.current?.('Не удалось установить аудиосоединение.', 'error');
+        notifyRef.current?.(`Не удалось установить ${getCallLabel(callRef.current.mediaType).toLowerCase()}.`, 'error');
         endAudioCall({ reason: 'ended', announce: false });
       }
     };
@@ -228,13 +255,13 @@ export function useAudioCall({
     }, CALL_TIMEOUT_MS);
   };
 
-  const getMicrophone = async () => {
+  const getLocalMedia = async (mediaType) => {
     if (
       !navigator.mediaDevices?.getUserMedia ||
       !globalThis.RTCPeerConnection ||
       !globalThis.MediaStream
     ) {
-      throw new Error('Аудиовызовы не поддерживаются этим браузером.');
+      throw new Error('Вызовы не поддерживаются этим браузером.');
     }
     return navigator.mediaDevices.getUserMedia({
       audio: {
@@ -243,11 +270,18 @@ export function useAudioCall({
         echoCancellation: true,
         noiseSuppression: true,
       },
-      video: false,
+      video: mediaType === 'video'
+        ? {
+          facingMode: 'user',
+          frameRate: { ideal: 30, max: 30 },
+          height: { ideal: 720 },
+          width: { ideal: 1280 },
+        }
+        : false,
     });
   };
 
-  const startAudioCall = async (peer) => {
+  const startCall = async (peer, mediaType = 'audio') => {
     const target = String(peer || '').trim().toLowerCase();
     if (!target || callRef.current.status !== 'idle') return false;
     if (!globalThis.crypto?.randomUUID) {
@@ -261,11 +295,14 @@ export function useAudioCall({
       callId,
       peer: target,
       direction: 'outgoing',
+      mediaType,
+      micMuted: false,
+      sharingScreen: false,
     });
 
     let stream;
     try {
-      stream = await getMicrophone();
+      stream = await getLocalMedia(mediaType);
       if (
         callRef.current.callId !== callId ||
         callRef.current.status !== 'requesting'
@@ -275,6 +312,8 @@ export function useAudioCall({
       }
 
       localStreamRef.current = stream;
+      cameraTrackRef.current = stream.getVideoTracks()[0] || null;
+      setLocalStream(stream);
       const connection = createPeerConnection(callId, target);
       stream.getTracks().forEach((track) => connection.addTrack(track, stream));
       const offer = await connection.createOffer();
@@ -284,6 +323,7 @@ export function useAudioCall({
         callId,
         to: target,
         sdp: connection.localDescription,
+        media: mediaType,
       });
       if (!packet || sendSignalRef.current?.(packet) !== true) {
         throw new Error('Сигнал вызова не отправлен.');
@@ -294,16 +334,22 @@ export function useAudioCall({
         callId,
         peer: target,
         direction: 'outgoing',
+        mediaType,
+        micMuted: false,
+        sharingScreen: false,
       });
       startCallTimeout(callId);
       return true;
     } catch (error) {
       if (callRef.current.callId === callId) resetAudioCall();
       stopStream(stream);
-      notifyRef.current?.(getMediaErrorMessage(error), 'error');
+      notifyRef.current?.(getMediaErrorMessage(error, mediaType), 'error');
       return false;
     }
   };
+
+  const startAudioCall = (peer) => startCall(peer, 'audio');
+  const startVideoCall = (peer) => startCall(peer, 'video');
 
   const acceptAudioCall = async () => {
     const currentCall = callRef.current;
@@ -313,7 +359,7 @@ export function useAudioCall({
     setCallState({ ...currentCall, status: 'requesting' });
     let stream;
     try {
-      stream = await getMicrophone();
+      stream = await getLocalMedia(currentCall.mediaType);
       if (
         callRef.current.callId !== currentCall.callId ||
         callRef.current.status !== 'requesting'
@@ -323,6 +369,8 @@ export function useAudioCall({
       }
 
       localStreamRef.current = stream;
+      cameraTrackRef.current = stream.getVideoTracks()[0] || null;
+      setLocalStream(stream);
       const connection = createPeerConnection(currentCall.callId, currentCall.peer);
       stream.getTracks().forEach((track) => connection.addTrack(track, stream));
       await connection.setRemoteDescription(offer);
@@ -348,7 +396,90 @@ export function useAudioCall({
         resetAudioCall();
       }
       stopStream(stream);
-      notifyRef.current?.(getMediaErrorMessage(error), 'error');
+      notifyRef.current?.(getMediaErrorMessage(error, currentCall.mediaType), 'error');
+      return false;
+    }
+  };
+
+  const toggleMicrophone = () => {
+    const tracks = localStreamRef.current?.getAudioTracks() || [];
+    if (!tracks.length) return false;
+    const currentlyMuted = tracks.every((track) => !track.enabled);
+    const nextMuted = !currentlyMuted;
+    tracks.forEach((track) => {
+      track.enabled = !nextMuted;
+    });
+    setCallState({ ...callRef.current, micMuted: nextMuted });
+    return true;
+  };
+
+  const stopScreenShare = async ({ preserveTrack = false } = {}) => {
+    const screenTrack = screenTrackRef.current;
+    if (!screenTrack) return false;
+
+    const cameraTrack = cameraTrackRef.current;
+    const videoSender = peerConnectionRef.current?.getSenders().find(
+      (sender) => sender.track?.kind === 'video',
+    );
+    try {
+      if (videoSender && cameraTrack?.readyState === 'live') {
+        await videoSender.replaceTrack(cameraTrack);
+      }
+    } catch (error) {
+      console.warn('[Call] Не удалось вернуть камеру после показа экрана', error);
+    }
+
+    const stream = localStreamRef.current;
+    stream?.removeTrack(screenTrack);
+    if (cameraTrack?.readyState === 'live' && !stream?.getVideoTracks().includes(cameraTrack)) {
+      stream?.addTrack(cameraTrack);
+    }
+    screenTrack.onended = null;
+    if (!preserveTrack && screenTrack.readyState === 'live') screenTrack.stop();
+    screenTrackRef.current = null;
+    setLocalStream(stream ? new MediaStream(stream.getTracks()) : null);
+    setCallState({ ...callRef.current, sharingScreen: false });
+    return true;
+  };
+
+  const shareScreen = async () => {
+    const currentCall = callRef.current;
+    if (
+      currentCall.status !== 'active' ||
+      currentCall.mediaType !== 'video' ||
+      screenTrackRef.current ||
+      !navigator.mediaDevices?.getDisplayMedia
+    ) return false;
+
+    try {
+      const screenStream = await navigator.mediaDevices.getDisplayMedia({
+        audio: false,
+        video: { frameRate: { ideal: 30, max: 30 } },
+      });
+      const screenTrack = screenStream.getVideoTracks()[0];
+      const videoSender = peerConnectionRef.current?.getSenders().find(
+        (sender) => sender.track?.kind === 'video',
+      );
+      if (!screenTrack || !videoSender) {
+        stopStream(screenStream);
+        return false;
+      }
+      await videoSender.replaceTrack(screenTrack);
+      const stream = localStreamRef.current;
+      if (cameraTrackRef.current) stream?.removeTrack(cameraTrackRef.current);
+      stream?.addTrack(screenTrack);
+      screenTrackRef.current = screenTrack;
+      screenTrack.onended = () => {
+        void stopScreenShare({ preserveTrack: true });
+      };
+      setLocalStream(stream ? new MediaStream(stream.getTracks()) : screenStream);
+      setCallState({ ...callRef.current, sharingScreen: true });
+      return true;
+    } catch (error) {
+      if (error?.name !== 'AbortError' && error?.name !== 'NotAllowedError') {
+        console.warn('[Call] Не удалось включить показ экрана', error);
+        notifyRef.current?.('Не удалось включить показ экрана.', 'error');
+      }
       return false;
     }
   };
@@ -384,8 +515,11 @@ export function useAudioCall({
         callId: signal.call_id,
         peer: signal.from,
         direction: 'incoming',
+        mediaType: signal.media,
+        micMuted: false,
+        sharingScreen: false,
       });
-      notifyRef.current?.('Входящий аудиовызов.', 'info', `@${signal.from}`);
+      notifyRef.current?.(`Входящий ${getCallLabel(signal.media).toLowerCase()}.`, 'info', `@${signal.from}`);
       return true;
     }
 
@@ -406,7 +540,7 @@ export function useAudioCall({
       } catch (error) {
         console.warn('[Call] Не удалось применить ответ собеседника', error);
         endAudioCall({ reason: 'ended', announce: false });
-        notifyRef.current?.('Не удалось установить аудиосоединение.', 'error');
+        notifyRef.current?.(`Не удалось установить ${getCallLabel(currentCall.mediaType).toLowerCase()}.`, 'error');
         return false;
       }
     }
@@ -462,22 +596,31 @@ export function useAudioCall({
       onCallEndedRef.current?.({
         callId: currentCall.callId,
         peer: currentCall.peer,
+        mediaType: currentCall.mediaType,
         durationSeconds,
       });
     }
     callStartedAtRef.current = null;
     callLoggedRef.current = false;
     peerConnectionRef.current?.close();
+    if (screenTrackRef.current) screenTrackRef.current.onended = null;
+    screenTrackRef.current?.stop();
+    cameraTrackRef.current?.stop();
     stopStream(localStreamRef.current);
   }, []);
 
   return {
     call,
     remoteStream,
+    localStream,
     startAudioCall,
+    startVideoCall,
     acceptAudioCall,
     declineAudioCall,
     endAudioCall,
+    toggleMicrophone,
+    shareScreen,
+    stopScreenShare,
     handleIncomingCallSignal,
     handleCallRejection,
     resetAudioCall,
