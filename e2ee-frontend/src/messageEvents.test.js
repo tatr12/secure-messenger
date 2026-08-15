@@ -107,13 +107,15 @@ test('forwarded state is encrypted with the message and materializes locally', (
 });
 
 test('call start and end records stay encrypted and preserve the duration', () => {
+  const callId = '12345678-1234-4234-8234-123456789abc';
   const started = parse(
-    createCallEnvelope({ eventId: 'call-start', phase: 'started' }),
+    createCallEnvelope({ eventId: 'call-start', callId, phase: 'started' }),
     { clientId: 'call-start' },
   );
   const ended = parse(
     createCallEnvelope({
       eventId: 'call-end',
+      callId,
       phase: 'ended',
       durationSeconds: 63,
     }),
@@ -125,10 +127,28 @@ test('call start and end records stay encrypted and preserve the duration', () =
   );
 
   assert.equal(startMessage.type, 'call');
+  assert.equal(startMessage.call.callId, callId);
   assert.equal(startMessage.text, 'Аудиозвонок начался');
   assert.equal(endMessage.call.durationLabel, '1:03');
   assert.equal(endMessage.text, 'Аудиозвонок завершён · 1:03');
   assert.deepEqual(buildUnreadMessageCounts([endMessage], 'bob'), {});
+});
+
+test('call events preserve old records without a call id and reject malformed new ids', () => {
+  const legacyEvent = parse(
+    createCallEnvelope({
+      eventId: 'old-call',
+      phase: 'ended',
+      durationSeconds: 1,
+    }),
+  );
+
+  assert.equal(legacyEvent.callId, null);
+  assert.throws(() => createCallEnvelope({
+    eventId: 'bad-call',
+    callId: 'not-a-call-id',
+    phase: 'started',
+  }), /Invalid call id/);
 });
 
 test('video call records preserve their media type for the chat history', () => {

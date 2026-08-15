@@ -13,6 +13,7 @@ import Conversation from '../../features/chat/components/Conversation/Conversati
 import Sidebar from '../../features/chat/components/Sidebar/Sidebar';
 import ContactsPanel from '../../features/contacts/components/ContactsPanel/ContactsPanel';
 import AudioCallDialog from '../../features/calls/components/AudioCallDialog/AudioCallDialog';
+import CallHistoryPanel from '../../features/calls/components/CallHistoryPanel/CallHistoryPanel';
 import PartnerProfileDialog from '../../features/profile/components/PartnerProfileDialog/PartnerProfileDialog';
 import UserAvatar from '../../ui/UserAvatar/UserAvatar';
 
@@ -64,9 +65,12 @@ export default function ChatPage({ messenger }) {
             messenger.loadContacts();
             return;
           }
+          if (section === 'calls') {
+            setActiveSection('calls');
+            return;
+          }
           const sectionNames = {
             groups: 'Группы',
-            calls: 'Звонки',
             files: 'Файлы',
           };
           messenger.showNotification(
@@ -268,6 +272,18 @@ export default function ChatPage({ messenger }) {
           onRemoveContact={messenger.removeContact}
           onStartChat={openChatFromContacts}
           onOpenProfile={messenger.inspectPartnerProfile}
+        />
+      ) : activeSection === 'calls' ? (
+        <CallHistoryPanel
+          messages={messenger.allMessages}
+          username={messenger.username}
+          contacts={messenger.contacts}
+          userProfiles={messenger.userProfiles}
+          callInProgress={messenger.audioCall.status !== 'idle'}
+          onOpenProfile={messenger.inspectPartnerProfile}
+          onStartChat={openChatFromContacts}
+          onStartAudioCall={messenger.startAudioCall}
+          onStartVideoCall={messenger.startVideoCall}
         />
       ) : (
         <>

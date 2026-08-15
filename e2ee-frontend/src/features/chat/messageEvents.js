@@ -8,6 +8,7 @@ const EVENT_KINDS = new Set(['message', 'edit', 'delete', 'reaction', 'call']);
 const CALL_EVENT_PHASES = new Set(['started', 'ended']);
 const CALL_MEDIA_TYPES = new Set(['audio', 'video']);
 const MAX_CALL_DURATION_SECONDS = 24 * 60 * 60;
+const CALL_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function createEnvelope(kind, eventId, values = {}) {
   if (!eventId) throw new Error('Message event id is required');
@@ -98,6 +99,12 @@ function normalizeCallMedia(value) {
   return value == null || value === 'audio' ? 'audio' : value === 'video' ? 'video' : '';
 }
 
+function normalizeCallId(value) {
+  if (value == null || value === '') return null;
+  const callId = String(value).trim().toLowerCase();
+  return CALL_ID_PATTERN.test(callId) ? callId : null;
+}
+
 function getCallEventText(phase, durationSeconds, mediaType) {
   const label = mediaType === 'video' ? 'Видеозвонок' : 'Аудиозвонок';
   if (phase === 'started') return `${label} начался`;
@@ -109,6 +116,7 @@ function getCallEventText(phase, durationSeconds, mediaType) {
 
 export function createCallEnvelope({
   eventId,
+  callId = null,
   phase,
   durationSeconds = null,
   mediaType = 'audio',
@@ -118,11 +126,16 @@ export function createCallEnvelope({
   }
   const duration = normalizeCallDuration(durationSeconds);
   const media = normalizeCallMedia(mediaType);
+  const normalizedCallId = normalizeCallId(callId);
   if ((phase === 'started' && duration !== null) || (phase === 'ended' && duration === null)) {
     throw new Error('Invalid call event duration');
   }
+  if (callId != null && !normalizedCallId) {
+    throw new Error('Invalid call id');
+  }
   if (!CALL_MEDIA_TYPES.has(media)) throw new Error('Unsupported call media type');
   return createEnvelope('call', eventId, {
+    call_id: normalizedCallId,
     phase,
     duration_seconds: duration,
     media_type: media,
@@ -205,9 +218,11 @@ export function parseMessageEvent(plaintext, transport = {}) {
     const phase = envelope.phase;
     const durationSeconds = normalizeCallDuration(envelope.duration_seconds);
     const mediaType = normalizeCallMedia(envelope.media_type);
+    const callId = normalizeCallId(envelope.call_id);
     if (
       !CALL_EVENT_PHASES.has(phase) ||
       !CALL_MEDIA_TYPES.has(mediaType) ||
+      (envelope.call_id != null && !callId) ||
       (phase === 'started' && durationSeconds !== null) ||
       (phase === 'ended' && durationSeconds === null)
     ) {
@@ -224,6 +239,7 @@ export function parseMessageEvent(plaintext, transport = {}) {
       ...common,
       kind: 'call',
       messageId: common.eventId,
+      callId,
       phase,
       durationSeconds,
       mediaType,
@@ -301,6 +317,7 @@ export function materializeMessageEvents(events, currentUsername) {
         type: 'call',
         text: event.text,
         call: {
+          callId: event.callId,
           phase: event.phase,
           durationSeconds: event.durationSeconds,
           durationLabel: formatCallDuration(event.durationSeconds),

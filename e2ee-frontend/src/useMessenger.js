@@ -601,11 +601,17 @@ export function useMessenger() {
     sendSignal: sendCallSignal,
     getIceServers: () => requestCallIceServers(sessionTokenRef.current),
     notify: showNotification,
-    onCallStarted: ({ peer, mediaType }) => {
-      recordCallEvent({ peer, phase: 'started', mediaType });
-    },
-    onCallEnded: ({ peer, mediaType, durationSeconds }) => {
+    onCallStarted: ({ callId, peer, mediaType }) => {
       recordCallEvent({
+        callId,
+        peer,
+        phase: 'started',
+        mediaType,
+      });
+    },
+    onCallEnded: ({ callId, peer, mediaType, durationSeconds }) => {
+      recordCallEvent({
+        callId,
         peer,
         phase: 'ended',
         mediaType,
@@ -2401,6 +2407,7 @@ export function useMessenger() {
   }
 
   function recordCallEvent({
+    callId = null,
     peer,
     phase,
     mediaType = 'audio',
@@ -2421,7 +2428,13 @@ export function useMessenger() {
       const eventId = window.crypto.randomUUID();
       enqueueMessageEvent(
         currentTarget,
-        createCallEnvelope({ eventId, phase, mediaType, durationSeconds }),
+        createCallEnvelope({
+          eventId,
+          callId,
+          phase,
+          mediaType,
+          durationSeconds,
+        }),
       );
       return eventId;
     } catch (error) {
