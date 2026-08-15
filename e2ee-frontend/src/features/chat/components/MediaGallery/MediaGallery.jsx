@@ -4,6 +4,7 @@ import {
   File,
   LoaderCircle,
   Mic,
+  Video,
   X,
 } from 'lucide-react';
 import { formatAttachmentSize } from '../../../../attachmentCrypto';
@@ -17,6 +18,7 @@ import './MediaGallery.css';
 const FILTERS = [
   { id: 'all', label: 'Все' },
   { id: 'photos', label: 'Фото' },
+  { id: 'videos', label: 'Видео' },
   { id: 'voice', label: 'Аудио' },
   { id: 'files', label: 'Файлы' },
 ];
@@ -27,7 +29,7 @@ function revokeObjectUrl(urlRef) {
   urlRef.current = '';
 }
 
-function PhotoTile({ attachment, onPreviewAttachment, onOpen }) {
+function VisualTile({ attachment, category, onPreviewAttachment, onOpen }) {
   const [previewUrl, setPreviewUrl] = useState('');
   const elementRef = useRef(null);
   const previewUrlRef = useRef('');
@@ -72,25 +74,34 @@ function PhotoTile({ attachment, onPreviewAttachment, onOpen }) {
 
   const openPreview = async () => {
     if (previewUrl) {
-      onOpen({ attachment, url: previewUrl });
+      onOpen({ attachment, category, url: previewUrl });
       return;
     }
     const blob = await onPreviewAttachment?.(attachment);
     if (!blob) return;
     const objectUrl = URL.createObjectURL(blob);
-    onOpen({ attachment, url: objectUrl, ownUrl: true });
+    onOpen({ attachment, category, url: objectUrl, ownUrl: true });
   };
+
+  const isVideo = category === 'videos';
+  const label = isVideo ? 'видео' : 'фото';
 
   return (
     <button
-      className="media-gallery__photo"
+      className="media-gallery__visual"
       ref={elementRef}
       type="button"
-      aria-label={`Открыть ${attachment.name}`}
+      aria-label={`Открыть ${label}: ${attachment.name}`}
       onClick={openPreview}
     >
       {previewUrl ? (
-        <img src={previewUrl} alt={`Расшифрованное фото: ${attachment.name}`} />
+        isVideo ? (
+          <video muted playsInline preload="metadata" src={previewUrl}>
+            Ваш браузер не поддерживает предпросмотр видео.
+          </video>
+        ) : (
+          <img src={previewUrl} alt={`Расшифрованное фото: ${attachment.name}`} />
+        )
       ) : (
         <LoaderCircle className="is-spinning" size={18} />
       )}
@@ -105,7 +116,7 @@ export default function MediaGallery({
   onClose,
 }) {
   const [filter, setFilter] = useState('all');
-  const [imagePreview, setImagePreview] = useState(null);
+  const [mediaPreview, setMediaPreview] = useState(null);
   const attachments = getConversationAttachments(messages, filter);
 
   useEffect(() => {
@@ -116,14 +127,14 @@ export default function MediaGallery({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
-  const closeImagePreview = () => {
-    if (imagePreview?.ownUrl) URL.revokeObjectURL(imagePreview.url);
-    setImagePreview(null);
+  const closeMediaPreview = () => {
+    if (mediaPreview?.ownUrl) URL.revokeObjectURL(mediaPreview.url);
+    setMediaPreview(null);
   };
 
   useEffect(() => () => {
-    if (imagePreview?.ownUrl) URL.revokeObjectURL(imagePreview.url);
-  }, [imagePreview]);
+    if (mediaPreview?.ownUrl) URL.revokeObjectURL(mediaPreview.url);
+  }, [mediaPreview]);
 
   return (
     <div className="media-gallery__overlay" onClick={onClose}>
@@ -164,21 +175,23 @@ export default function MediaGallery({
             {attachments.map(({ message, attachment }) => {
               const category = getAttachmentCategory(attachment);
               const isPhoto = category === 'photos';
+              const isVideo = category === 'videos';
               const isVoice = category === 'voice';
-              if (isPhoto) {
+              if (isPhoto || isVideo) {
                 return (
-                  <PhotoTile
+                  <VisualTile
                     key={message.id}
                     attachment={attachment}
+                    category={category}
                     onPreviewAttachment={onPreviewAttachment}
-                    onOpen={setImagePreview}
+                    onOpen={setMediaPreview}
                   />
                 );
               }
               return (
                 <article className="media-gallery__file" key={message.id}>
                   <span className="media-gallery__file-icon">
-                    {isVoice ? <Mic size={18} /> : <File size={18} />}
+                    {isVoice ? <Mic size={18} /> : isVideo ? <Video size={18} /> : <File size={18} />}
                   </span>
                   <div>
                     <strong>{isVoice ? 'Голосовое сообщение' : attachment.name}</strong>
@@ -199,26 +212,40 @@ export default function MediaGallery({
         )}
       </section>
 
-      {imagePreview && (
+      {mediaPreview && (
         <div
           className="media-gallery__preview"
           role="presentation"
           onClick={(event) => {
             event.stopPropagation();
-            closeImagePreview();
+            closeMediaPreview();
           }}
         >
-          <img
-            src={imagePreview.url}
-            alt={`Расшифрованное фото: ${imagePreview.attachment.name}`}
-            onClick={(event) => event.stopPropagation()}
-          />
+          {mediaPreview.category === 'videos' ? (
+            <video
+              controls
+              controlsList="nodownload"
+              playsInline
+              preload="metadata"
+              src={mediaPreview.url}
+              aria-label={`Зашифрованное видео: ${mediaPreview.attachment.name}`}
+              onClick={(event) => event.stopPropagation()}
+            >
+              Ваш браузер не поддерживает воспроизведение видео.
+            </video>
+          ) : (
+            <img
+              src={mediaPreview.url}
+              alt={`Расшифрованное фото: ${mediaPreview.attachment.name}`}
+              onClick={(event) => event.stopPropagation()}
+            />
+          )}
           <button
             type="button"
             aria-label="Закрыть просмотр"
             onClick={(event) => {
               event.stopPropagation();
-              closeImagePreview();
+              closeMediaPreview();
             }}
           >
             <X size={20} />

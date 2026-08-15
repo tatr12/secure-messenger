@@ -73,6 +73,19 @@ test('audio codecs are removed from encrypted attachment MIME metadata', async (
   assert.equal(encrypted.metadata.type, 'audio/webm');
 });
 
+test('encrypted video keeps its normalized media type inside the envelope', async () => {
+  const encrypted = await encryptAttachmentFile(
+    makeFile([1, 2, 3], {
+      name: 'clip.mp4',
+      type: 'video/mp4; codecs=avc1.42E01E',
+    }),
+    ATTACHMENT_ID,
+  );
+
+  assert.equal(encrypted.metadata.name, 'clip.mp4');
+  assert.equal(encrypted.metadata.type, 'video/mp4');
+});
+
 test('empty and oversized attachments are rejected before upload', async () => {
   await assert.rejects(
     encryptAttachmentFile(makeFile([]), ATTACHMENT_ID),

@@ -96,7 +96,9 @@
 }
 
 .message-card.is-photo-only,
-.message-card.is-mine.is-photo-only {
+.message-card.is-mine.is-photo-only,
+.message-card.is-video-only,
+.message-card.is-mine.is-video-only {
   padding: 0;
   border: 0;
   background: transparent;
@@ -104,6 +106,10 @@
 }
 
 .message-card.is-photo-only .message-card__meta {
+  margin-top: 7px;
+}
+
+.message-card.is-video-only .message-card__meta {
   margin-top: 7px;
 }
 
@@ -184,7 +190,20 @@
   background: transparent;
 }
 
+.message-card__attachment.has-video-preview {
+  min-width: 0;
+  width: min(100%, 430px);
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+}
+
 .message-card.is-mine .message-card__attachment.has-image-preview {
+  border: 0;
+  background: transparent;
+}
+
+.message-card.is-mine .message-card__attachment.has-video-preview {
   border: 0;
   background: transparent;
 }
@@ -239,6 +258,14 @@
   width: 100%;
   max-height: min(52vh, 440px);
   object-fit: contain;
+}
+
+.message-card__video {
+  display: block;
+  width: 100%;
+  max-height: min(52vh, 440px);
+  border-radius: 16px;
+  background: #111217;
 }
 
 .message-card__image-loading {
@@ -696,5 +723,11 @@
   width: 100%;
   max-height: calc(100vh - 118px);
   object-fit: contain;
+  background: #101115;
+}
+
+.attachment-preview__video {
+  width: 100%;
+  max-height: calc(100vh - 118px);
   background: #101115;
 }

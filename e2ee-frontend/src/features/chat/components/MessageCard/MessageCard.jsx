@@ -13,12 +13,14 @@ import {
   Reply,
   RotateCcw,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import { formatAttachmentSize } from '../../../../attachmentCrypto';
 import {
   isPlayableVoiceMessage,
   isPreviewableImage,
+  isPreviewableVideo,
 } from '../../../../attachmentPresentation';
 import { MESSAGE_REACTIONS } from '../../messageEvents';
 import { getMessageStatusLabel } from '../../messageStatus';
@@ -94,17 +96,21 @@ const MessageCard = forwardRef(function MessageCard({
   const [attachmentPreview, setAttachmentPreview] = useState(null);
   const [inlineImageUrl, setInlineImageUrl] = useState('');
   const [voiceUrl, setVoiceUrl] = useState('');
+  const [videoUrl, setVideoUrl] = useState('');
   const [imageActionsVisible, setImageActionsVisible] = useState(false);
   const attachmentElementRef = useRef(null);
   const voiceElementRef = useRef(null);
+  const videoElementRef = useRef(null);
   const inlineImageUrlRef = useRef('');
   const voiceUrlRef = useRef('');
+  const videoUrlRef = useRef('');
   const dialogPreviewUrlRef = useRef('');
   const previewAttachmentRef = useRef(onPreviewAttachment);
   const attachmentRef = useRef(attachment);
   const isMountedRef = useRef(true);
   const isImageAttachment = isPreviewableImage(attachment);
   const isVoiceAttachment = isPlayableVoiceMessage(attachment);
+  const isVideoAttachment = isPreviewableVideo(attachment);
   const statusLabel = getMessageStatusLabel(status);
   const statusIcon = {
     sending: <Clock3 size={13} />,
@@ -130,6 +136,12 @@ const MessageCard = forwardRef(function MessageCard({
     !replyTo &&
     !message.forwarded
   );
+  const isVideoOnly = (
+    isVideoAttachment &&
+    !String(text ?? '').trim() &&
+    !replyTo &&
+    !message.forwarded
+  );
 
   const releaseAttachmentPreview = () => {
     revokeObjectUrl(dialogPreviewUrlRef);
@@ -142,6 +154,7 @@ const MessageCard = forwardRef(function MessageCard({
       isMountedRef.current = false;
       revokeObjectUrl(inlineImageUrlRef);
       revokeObjectUrl(voiceUrlRef);
+      revokeObjectUrl(videoUrlRef);
       revokeObjectUrl(dialogPreviewUrlRef);
     };
   }, []);
@@ -231,14 +244,55 @@ const MessageCard = forwardRef(function MessageCard({
     };
   }, [attachment?.id, attachment?.type, isVoiceAttachment]);
 
-  const openAttachmentPreview = async () => {
-    if (!isImageAttachment) return;
+  useEffect(() => {
+    if (!isVideoAttachment || !videoElementRef.current) return undefined;
 
-    if (inlineImageUrl) {
+    let cancelled = false;
+    const loadVideo = async () => {
+      const currentAttachment = attachmentRef.current;
+      if (!currentAttachment) return;
+
+      const blob = await previewAttachmentRef.current?.(currentAttachment, {
+        notifyOnError: false,
+      });
+      if (!blob || cancelled || !isMountedRef.current) return;
+
+      revokeObjectUrl(videoUrlRef);
+      const objectUrl = URL.createObjectURL(blob);
+      videoUrlRef.current = objectUrl;
+      setVideoUrl(objectUrl);
+    };
+
+    const observer = typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        void loadVideo();
+      }, { rootMargin: '160px 0px' })
+      : null;
+
+    if (observer) observer.observe(videoElementRef.current);
+    else void loadVideo();
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      revokeObjectUrl(videoUrlRef);
+    };
+  }, [attachment?.id, attachment?.type, isVideoAttachment]);
+
+  const openAttachmentPreview = async () => {
+    if (!isImageAttachment && !isVideoAttachment) return;
+
+    const previewUrl = isImageAttachment ? inlineImageUrl : videoUrl;
+    const kind = isImageAttachment ? 'image' : 'video';
+
+    if (previewUrl) {
       setAttachmentPreview({
         name: attachment.name,
         size: attachment.size,
-        url: inlineImageUrl,
+        url: previewUrl,
+        kind,
       });
       return;
     }
@@ -253,6 +307,7 @@ const MessageCard = forwardRef(function MessageCard({
       name: attachment.name,
       size: attachment.size,
       url: objectUrl,
+      kind,
     });
   };
 
@@ -267,7 +322,7 @@ const MessageCard = forwardRef(function MessageCard({
   return (
     <article
       ref={ref}
-      className={`message-card ${isMine ? 'is-mine' : ''} ${isPhotoOnly ? 'is-photo-only' : ''} ${isVoiceOnly ? 'is-voice-only' : ''} ${status === 'error' ? 'has-error' : ''} ${focused ? 'is-focused' : ''}`}
+      className={`message-card ${isMine ? 'is-mine' : ''} ${isPhotoOnly ? 'is-photo-only' : ''} ${isVoiceOnly ? 'is-voice-only' : ''} ${isVideoOnly ? 'is-video-only' : ''} ${status === 'error' ? 'has-error' : ''} ${focused ? 'is-focused' : ''}`}
     >
       {replyTo && !replyTo.deleted && (
         <button
@@ -294,10 +349,16 @@ const MessageCard = forwardRef(function MessageCard({
       )}
       {attachment && (
         <div
-          ref={isImageAttachment ? attachmentElementRef : null}
+          ref={isImageAttachment
+            ? attachmentElementRef
+            : isVideoAttachment
+              ? videoElementRef
+              : null}
           className={`message-card__attachment ${
             inlineImageUrl ? 'has-image-preview' : ''
-          } ${isVoiceAttachment ? 'is-voice-message' : ''}`}
+          } ${videoUrl ? 'has-video-preview' : ''} ${
+            isVoiceAttachment ? 'is-voice-message' : ''
+          }`}
         >
               {isImageAttachment ? (
                 <>
@@ -367,6 +428,26 @@ const MessageCard = forwardRef(function MessageCard({
                     )}
                   </div>
                 </div>
+              ) : isVideoAttachment ? (
+                videoUrl ? (
+                  <video
+                    className="message-card__video"
+                    controls
+                    controlsList="nodownload"
+                    playsInline
+                    preload="metadata"
+                    src={videoUrl}
+                    aria-label={`Зашифрованное видео: ${attachment.name}`}
+                  >
+                    Ваш браузер не поддерживает воспроизведение видео.
+                  </video>
+                ) : (
+                  <div className="message-card__image-loading" aria-live="polite">
+                    {attachmentProcessing
+                      ? <LoaderCircle className="is-spinning" size={20} />
+                      : 'Расшифровываем защищённое видео…'}
+                  </div>
+                )
               ) : (
                 <div className="message-card__attachment-details">
                   <span className="message-card__attachment-icon">
@@ -535,17 +616,17 @@ const MessageCard = forwardRef(function MessageCard({
                       <Forward size={15} />
                       Переслать
                     </button>
-                    {isImageAttachment && (
+                    {(isImageAttachment || isVideoAttachment) && (
                       <button
                         type="button"
                         role="menuitem"
                         onClick={() => runAction(openAttachmentPreview)}
                       >
-                        <File size={15} />
-                        Открыть фото
+                        {isVideoAttachment ? <Video size={15} /> : <File size={15} />}
+                        {isVideoAttachment ? 'Открыть видео' : 'Открыть фото'}
                       </button>
                     )}
-                    {(isImageAttachment || isVoiceAttachment) && (
+                    {attachment && (
                       <button
                         type="button"
                         role="menuitem"
@@ -555,7 +636,13 @@ const MessageCard = forwardRef(function MessageCard({
                         ))}
                       >
                         <Download size={15} />
-                        {isVoiceAttachment ? 'Сохранить аудио' : 'Сохранить фото'}
+                        {isVoiceAttachment
+                          ? 'Сохранить аудио'
+                          : isVideoAttachment
+                            ? 'Сохранить видео'
+                            : isImageAttachment
+                              ? 'Сохранить фото'
+                              : 'Сохранить файл'}
                       </button>
                     )}
                     {isMine && (
@@ -619,11 +706,25 @@ const MessageCard = forwardRef(function MessageCard({
                 <X size={20} />
               </button>
             </header>
-            <img
-              className="attachment-preview__image"
-              src={attachmentPreview.url}
-              alt={`Расшифрованное изображение: ${attachmentPreview.name}`}
-            />
+            {attachmentPreview.kind === 'video' ? (
+              <video
+                className="attachment-preview__video"
+                controls
+                controlsList="nodownload"
+                playsInline
+                preload="metadata"
+                src={attachmentPreview.url}
+                aria-label={`Зашифрованное видео: ${attachmentPreview.name}`}
+              >
+                Ваш браузер не поддерживает воспроизведение видео.
+              </video>
+            ) : (
+              <img
+                className="attachment-preview__image"
+                src={attachmentPreview.url}
+                alt={`Расшифрованное изображение: ${attachmentPreview.name}`}
+              />
+            )}
           </section>
         </div>,
         document.body,

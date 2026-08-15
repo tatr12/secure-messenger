@@ -1,4 +1,8 @@
-import { isPlayableVoiceMessage } from '../../attachmentPresentation.js';
+import {
+  isPlayableVoiceMessage,
+  isPreviewableImage,
+  isPreviewableVideo,
+} from '../../attachmentPresentation.js';
 
 export function getConversationMessages(messages, currentUsername, partnerUsername) {
   if (!currentUsername || !partnerUsername) return [];
@@ -123,7 +127,13 @@ export function getChatPreview(message, currentUsername, hasHistory = false) {
   const attachmentLabel = message.attachment
     ? isPlayableVoiceMessage(message.attachment)
       ? 'Голосовое сообщение'
-      : `${message.attachment.type?.startsWith('image/') ? 'Изображение' : 'Файл'}: ${message.attachment.name}`
+      : `${
+        isPreviewableImage(message.attachment)
+          ? 'Изображение'
+          : isPreviewableVideo(message.attachment)
+            ? 'Видео'
+            : 'Файл'
+      }: ${message.attachment.name}`
     : '';
   const preview = text || attachmentLabel || 'Зашифрованное сообщение';
   if (message.from !== currentUsername) return preview;

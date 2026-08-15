@@ -54,6 +54,7 @@ import {
   getVoiceAttachmentMimeType,
   isPlayableVoiceMessage,
   isPreviewableImage,
+  isPreviewableVideo,
 } from './attachmentPresentation';
 import { buildWebSocketProtocols, buildWebSocketUrl } from './websocketUrl';
 import { formatMessageTime } from './features/chat/messageDates';
@@ -2581,7 +2582,8 @@ export function useMessenger() {
   async function previewAttachment(attachment, options) {
     if (
       !isPreviewableImage(attachment) &&
-      !isPlayableVoiceMessage(attachment)
+      !isPlayableVoiceMessage(attachment) &&
+      !isPreviewableVideo(attachment)
     ) return null;
     return decryptAttachmentToBlob(attachment, options);
   }

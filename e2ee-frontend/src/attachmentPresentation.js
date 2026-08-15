@@ -15,6 +15,13 @@ const PLAYABLE_AUDIO_TYPES = new Set([
   'audio/wav',
 ]);
 
+const PREVIEWABLE_VIDEO_TYPES = new Set([
+  'video/mp4',
+  'video/ogg',
+  'video/quicktime',
+  'video/webm',
+]);
+
 const LEGACY_VOICE_FILE_TYPES = new Map([
   ['webm', 'audio/webm'],
   ['ogg', 'audio/ogg'],
@@ -38,9 +45,11 @@ export function getVoiceAttachmentMimeType(attachment) {
 }
 
 export function isPreviewableImage(attachment) {
-  return PREVIEWABLE_IMAGE_TYPES.has(
-    String(attachment?.type ?? '').trim().toLowerCase(),
-  );
+  return PREVIEWABLE_IMAGE_TYPES.has(normalizeMediaType(attachment?.type));
+}
+
+export function isPreviewableVideo(attachment) {
+  return PREVIEWABLE_VIDEO_TYPES.has(normalizeMediaType(attachment?.type));
 }
 
 export function isPlayableVoiceMessage(attachment) {

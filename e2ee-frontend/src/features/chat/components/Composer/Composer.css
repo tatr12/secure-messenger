@@ -154,6 +154,15 @@
   object-fit: cover;
 }
 
+.composer__attachment-preview-video {
+  width: 92px;
+  height: 52px;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  background: #15161a;
+  object-fit: cover;
+}
+
 .composer__attachment.has-error {
   border-color: rgba(190, 38, 38, 0.28);
   background: rgba(190, 38, 38, 0.06);

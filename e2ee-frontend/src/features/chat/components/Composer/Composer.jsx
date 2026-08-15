@@ -15,6 +15,7 @@ import {
 import {
   isPlayableVoiceMessage,
   isPreviewableImage,
+  isPreviewableVideo,
 } from '../../../../attachmentPresentation';
 import {
   createVoiceFileName,
@@ -195,7 +196,11 @@ export default function Composer({
     }
     revokeSelectedFilePreview();
     setSelectedFile(file);
-    if (isPreviewableImage(file) || isPlayableVoiceMessage(file)) {
+    if (
+      isPreviewableImage(file) ||
+      isPlayableVoiceMessage(file) ||
+      isPreviewableVideo(file)
+    ) {
       const objectUrl = URL.createObjectURL(file);
       selectedFilePreviewUrlRef.current = objectUrl;
       setSelectedFilePreviewUrl(objectUrl);
@@ -387,6 +392,18 @@ export default function Composer({
             <div className="composer__voice-preview">
               <VoicePlayer src={selectedFilePreviewUrl} />
             </div>
+          )}
+          {selectedFilePreviewUrl && isPreviewableVideo(selectedFile) && (
+            <video
+              className="composer__attachment-preview-video"
+              controls
+              controlsList="nodownload"
+              playsInline
+              preload="metadata"
+              src={selectedFilePreviewUrl}
+            >
+              Ваш браузер не поддерживает предпросмотр видео.
+            </video>
           )}
           <div>
             <strong>

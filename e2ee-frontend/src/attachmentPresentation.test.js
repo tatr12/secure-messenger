@@ -5,6 +5,7 @@ import {
   getVoiceAttachmentMimeType,
   isPlayableVoiceMessage,
   isPreviewableImage,
+  isPreviewableVideo,
 } from './attachmentPresentation.js';
 
 test('only safe raster image types can be previewed', () => {
@@ -14,6 +15,14 @@ test('only safe raster image types can be previewed', () => {
   assert.equal(isPreviewableImage({ type: 'image/svg+xml' }), false);
   assert.equal(isPreviewableImage({ type: 'text/plain' }), false);
   assert.equal(isPreviewableImage(), false);
+});
+
+test('only allowed video formats receive an inline player', () => {
+  assert.equal(isPreviewableVideo({ type: 'video/mp4' }), true);
+  assert.equal(isPreviewableVideo({ type: 'video/webm; codecs=vp9' }), true);
+  assert.equal(isPreviewableVideo({ type: 'video/quicktime' }), true);
+  assert.equal(isPreviewableVideo({ type: 'video/x-msvideo' }), false);
+  assert.equal(isPreviewableVideo({ type: 'application/pdf' }), false);
 });
 
 test('only generated audio attachments are rendered as voice messages', () => {

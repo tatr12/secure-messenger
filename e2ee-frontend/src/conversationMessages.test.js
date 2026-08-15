@@ -114,6 +114,14 @@ test('chat preview identifies outgoing and failed messages truthfully', () => {
     }, 'alice'),
     'Изображение: photo.jpg',
   );
+  assert.equal(
+    getChatPreview({
+      from: 'bob',
+      text: '',
+      attachment: { name: 'clip.mp4', type: 'video/mp4' },
+    }, 'alice'),
+    'Видео: clip.mp4',
+  );
 });
 
 test('provided unread metadata overrides the loaded history window', () => {
