@@ -12,6 +12,7 @@ import ChatList from '../../features/chat/components/ChatList/ChatList';
 import Conversation from '../../features/chat/components/Conversation/Conversation';
 import Sidebar from '../../features/chat/components/Sidebar/Sidebar';
 import ContactsPanel from '../../features/contacts/components/ContactsPanel/ContactsPanel';
+import AudioCallDialog from '../../features/calls/components/AudioCallDialog/AudioCallDialog';
 import PartnerProfileDialog from '../../features/profile/components/PartnerProfileDialog/PartnerProfileDialog';
 import UserAvatar from '../../ui/UserAvatar/UserAvatar';
 
@@ -39,6 +40,11 @@ export default function ChatPage({ messenger }) {
   const activeChatProfile = messenger.userProfiles[messenger.activeChatUser] ||
     messenger.contacts.find(
       (contact) => contact.username === messenger.activeChatUser,
+    ) ||
+    null;
+  const callPeerProfile = messenger.userProfiles[messenger.audioCall.peer] ||
+    messenger.contacts.find(
+      (contact) => contact.username === messenger.audioCall.peer,
     ) ||
     null;
 
@@ -296,6 +302,9 @@ export default function ChatPage({ messenger }) {
               onOpenProfile={() =>
                 messenger.inspectPartnerProfile(messenger.activeChatUser)
               }
+              onStartAudioCall={() => {
+                void messenger.startAudioCall(messenger.activeChatUser);
+              }}
               onUnavailableAction={(feature) =>
                 messenger.showNotification(
                   `${feature} будут реализованы отдельным безопасным этапом.`,
@@ -408,6 +417,17 @@ export default function ChatPage({ messenger }) {
           )}
         </>
       )}
+
+      <AudioCallDialog
+        call={messenger.audioCall}
+        remoteStream={messenger.remoteAudioStream}
+        profile={callPeerProfile}
+        onAccept={() => {
+          void messenger.acceptAudioCall();
+        }}
+        onDecline={messenger.declineAudioCall}
+        onEnd={messenger.endAudioCall}
+      />
 
     </main>
   );

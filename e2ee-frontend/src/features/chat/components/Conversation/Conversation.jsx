@@ -23,6 +23,7 @@ export default function Conversation({
   attachmentProcessing,
   username,
   onOpenProfile,
+  onStartAudioCall,
   onUnavailableAction,
   onRetryMessage,
   hasOlderMessages,
@@ -103,7 +104,7 @@ export default function Conversation({
           online={activeChatProfile?.is_online ?? true}
           searchOpen={searchOpen}
           onToggleSearch={toggleSearch}
-          onAudioCall={() => onUnavailableAction('Аудиозвонки')}
+          onAudioCall={onStartAudioCall}
           onVideoCall={() => onUnavailableAction('Видеозвонки')}
           onOpenProfile={onOpenProfile}
           onOpenMedia={() => setMediaGalleryOpen(true)}

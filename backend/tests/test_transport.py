@@ -1,7 +1,14 @@
+import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from app.config import as_sync_database_url, settings
-from app.routers.websocket import get_websocket_credentials
+from app.routers.websocket import (
+    CallSignalProtocolError,
+    build_call_signal_packet,
+    get_websocket_credentials,
+)
 from app.services import build_verification_url
 
 
@@ -57,3 +64,82 @@ def test_alembic_sync_url_preserves_the_configured_database_host():
         )
         == "postgresql+psycopg://user:password@postgres:5432/messenger"
     )
+
+
+def test_call_signalling_is_authenticated_and_rebuilds_the_routing_packet():
+    class FakeUsers:
+        async def get_by_username(self, username):
+            return SimpleNamespace(username=username, is_active=username == "bob")
+
+    packet = asyncio.run(
+        build_call_signal_packet(
+            {
+                "type": "call_offer",
+                "call_id": "12345678-1234-4234-9234-123456789abc",
+                "to": "Bob",
+                "from": "mallory",
+                "sdp": {
+                    "type": "offer",
+                    "sdp": "v=0\r\no=- 1 1 IN IP4 127.0.0.1",
+                    "unexpected": "ignored",
+                },
+            },
+            SimpleNamespace(username="alice"),
+            FakeUsers(),
+        )
+    )
+
+    assert packet == {
+        "type": "call_offer",
+        "call_id": "12345678-1234-4234-9234-123456789abc",
+        "from": "alice",
+        "to": "bob",
+        "sdp": {
+            "type": "offer",
+            "sdp": "v=0\r\no=- 1 1 IN IP4 127.0.0.1",
+        },
+    }
+
+
+def test_call_signalling_rejects_invalid_recipients_and_candidates():
+    class FakeUsers:
+        async def get_by_username(self, _username):
+            return SimpleNamespace(username="bob", is_active=True)
+
+    async def invalid_recipient():
+        await build_call_signal_packet(
+            {
+                "type": "call_ice_candidate",
+                "call_id": "12345678-1234-4234-9234-123456789abc",
+                "to": "alice",
+                "candidate": {
+                    "candidate": "candidate:1 1 UDP 1 127.0.0.1 10000 typ host",
+                    "sdpMid": "0",
+                    "sdpMLineIndex": True,
+                },
+            },
+            SimpleNamespace(username="alice"),
+            FakeUsers(),
+        )
+
+    with pytest.raises(CallSignalProtocolError, match="invalid-call-recipient"):
+        asyncio.run(invalid_recipient())
+
+    async def invalid_candidate():
+        await build_call_signal_packet(
+            {
+                "type": "call_ice_candidate",
+                "call_id": "12345678-1234-4234-9234-123456789abc",
+                "to": "bob",
+                "candidate": {
+                    "candidate": "candidate:1 1 UDP 1 127.0.0.1 10000 typ host",
+                    "sdpMid": "0",
+                    "sdpMLineIndex": True,
+                },
+            },
+            SimpleNamespace(username="alice"),
+            FakeUsers(),
+        )
+
+    with pytest.raises(CallSignalProtocolError, match="invalid-ice-candidate"):
+        asyncio.run(invalid_candidate())

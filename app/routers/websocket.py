@@ -21,9 +21,24 @@ logger = logging.getLogger(__name__)
 
 WEBSOCKET_PROTOCOL = "voiden"
 WEBSOCKET_AUTH_PREFIX = "voiden.auth."
+CALL_SIGNAL_TYPES = {
+    "call_offer",
+    "call_answer",
+    "call_ice_candidate",
+    "call_end",
+}
+CALL_END_REASONS = {"busy", "cancelled", "ended", "rejected"}
+MAX_CALL_SDP_CHARS = 16_000
+MAX_CALL_CANDIDATE_CHARS = 2_000
 
 
 class MessageProtocolError(ValueError):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class CallSignalProtocolError(ValueError):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
@@ -36,6 +51,103 @@ def _parse_key_id(value: object, field_name: str) -> str:
         return str(UUID(value))
     except ValueError as error:
         raise MessageProtocolError(f"invalid-{field_name}") from error
+
+
+def _parse_call_id(value: object) -> str:
+    if not isinstance(value, str):
+        raise CallSignalProtocolError("invalid-call-id")
+    try:
+        return str(UUID(value))
+    except ValueError as error:
+        raise CallSignalProtocolError("invalid-call-id") from error
+
+
+def _parse_call_recipient(value: object, sender_username: str) -> str:
+    if not isinstance(value, str):
+        raise CallSignalProtocolError("invalid-call-recipient")
+    recipient = value.strip().lower()
+    if not recipient or len(recipient) > 255 or recipient == sender_username:
+        raise CallSignalProtocolError("invalid-call-recipient")
+    return recipient
+
+
+def _parse_session_description(value: object, expected_type: str) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise CallSignalProtocolError("invalid-session-description")
+    sdp_type = value.get("type")
+    sdp = value.get("sdp")
+    if (
+        sdp_type != expected_type
+        or not isinstance(sdp, str)
+        or not sdp.strip()
+        or len(sdp) > MAX_CALL_SDP_CHARS
+    ):
+        raise CallSignalProtocolError("invalid-session-description")
+    return {"type": sdp_type, "sdp": sdp}
+
+
+def _parse_ice_candidate(value: object) -> dict[str, str | int | None]:
+    if not isinstance(value, dict):
+        raise CallSignalProtocolError("invalid-ice-candidate")
+
+    candidate = value.get("candidate")
+    sdp_mid = value.get("sdpMid")
+    sdp_m_line_index = value.get("sdpMLineIndex")
+    username_fragment = value.get("usernameFragment")
+    if (
+        not isinstance(candidate, str)
+        or not candidate.strip()
+        or len(candidate) > MAX_CALL_CANDIDATE_CHARS
+        or (sdp_mid is not None and (not isinstance(sdp_mid, str) or len(sdp_mid) > 64))
+        or type(sdp_m_line_index) is not int
+        or not 0 <= sdp_m_line_index <= 32
+        or (
+            username_fragment is not None
+            and (not isinstance(username_fragment, str) or len(username_fragment) > 128)
+        )
+    ):
+        raise CallSignalProtocolError("invalid-ice-candidate")
+    return {
+        "candidate": candidate,
+        "sdpMid": sdp_mid,
+        "sdpMLineIndex": sdp_m_line_index,
+        "usernameFragment": username_fragment,
+    }
+
+
+async def build_call_signal_packet(
+    data: dict,
+    sender_user,
+    users: UserRepository,
+) -> dict:
+    signal_type = data.get("type")
+    if signal_type not in CALL_SIGNAL_TYPES:
+        raise CallSignalProtocolError("unsupported-call-signal")
+
+    call_id = _parse_call_id(data.get("call_id"))
+    recipient = _parse_call_recipient(data.get("to"), sender_user.username)
+    recipient_user = await users.get_by_username(recipient)
+    if recipient_user is None or not recipient_user.is_active:
+        raise CallSignalProtocolError("call-recipient-not-available")
+
+    packet = {
+        "type": signal_type,
+        "call_id": call_id,
+        "from": sender_user.username,
+        "to": recipient,
+    }
+    if signal_type == "call_offer":
+        packet["sdp"] = _parse_session_description(data.get("sdp"), "offer")
+    elif signal_type == "call_answer":
+        packet["sdp"] = _parse_session_description(data.get("sdp"), "answer")
+    elif signal_type == "call_ice_candidate":
+        packet["candidate"] = _parse_ice_candidate(data.get("candidate"))
+    else:
+        reason = data.get("reason")
+        if reason not in CALL_END_REASONS:
+            raise CallSignalProtocolError("invalid-call-end-reason")
+        packet["reason"] = reason
+    return packet
 
 
 async def resolve_message_key_metadata(
@@ -93,6 +205,23 @@ async def _send_message_rejection(
         )
     except Exception:
         logger.warning("WebSocket message rejection notification failed")
+
+
+async def _send_call_rejection(
+    websocket: WebSocket,
+    call_id: object,
+    code: str,
+) -> None:
+    try:
+        await websocket.send_json(
+            {
+                "type": "call_rejected",
+                "call_id": call_id if isinstance(call_id, str) else None,
+                "code": code,
+            }
+        )
+    except Exception:
+        logger.warning("WebSocket call rejection notification failed")
 
 
 def get_websocket_credentials(websocket: WebSocket) -> tuple[str | None, str | None]:
@@ -161,7 +290,27 @@ async def websocket_endpoint(
                     data.get("type", "message"),
                 )
 
-                if data.get("type") == "read_receipt":
+                packet_type = data.get("type")
+                if packet_type in CALL_SIGNAL_TYPES:
+                    try:
+                        call_packet = await build_call_signal_packet(
+                            data,
+                            context.user,
+                            users,
+                        )
+                    except CallSignalProtocolError as error:
+                        logger.warning(
+                            "Rejected WebSocket call signal code=%s",
+                            error.code,
+                        )
+                        await _send_call_rejection(
+                            websocket,
+                            data.get("call_id"),
+                            error.code,
+                        )
+                        continue
+                    await redis_mgr.publish_message("messenger_routing", call_packet)
+                elif packet_type == "read_receipt":
                     sender_of_msg = data.get("sender")
                     read_at = await repo.mark_as_read(
                         sender=sender_of_msg,
@@ -174,7 +323,7 @@ async def websocket_endpoint(
                         "to": sender_of_msg,
                     }
                     await redis_mgr.publish_message("messenger_routing", receipt_packet)
-                elif data.get("type") == "delivery_receipt":
+                elif packet_type == "delivery_receipt":
                     message_id = data.get("message_id")
                     if not isinstance(message_id, int):
                         logger.warning("Invalid WebSocket delivery receipt")

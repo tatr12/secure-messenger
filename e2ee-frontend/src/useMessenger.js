@@ -73,6 +73,8 @@ import {
   sortMessageEventsByServerOrder,
 } from './features/chat/messageEvents';
 import { createMessageEventQueue } from './features/chat/messageEventQueue';
+import { CALL_SIGNAL_TYPES } from './callProtocol';
+import { useAudioCall } from './useAudioCall';
 
 // Укажи путь к звуковому файлу (из папки public или внешний URL)
 const NOTIFICATION_SOUND_URL = '/audio_2026-06-13_23-53-24.mp3';
@@ -368,7 +370,25 @@ export function useMessenger() {
     }
   };
 
+  const sendCallSignal = (packet) => {
+    const websocket = wsRef.current;
+    const sessionGeneration = sessionLifecycleRef.current.currentGeneration();
+    if (
+      !sessionLifecycleRef.current.isActive(sessionGeneration) ||
+      websocket?.readyState !== WebSocket.OPEN
+    ) return false;
+
+    try {
+      websocket.send(JSON.stringify(packet));
+      return true;
+    } catch (error) {
+      console.warn('[Call] Не удалось отправить сигнальный пакет', error);
+      return false;
+    }
+  };
+
   const beginSession = () => {
+    audioCall.endAudioCall({ reason: 'ended', announce: false });
     const generation = sessionLifecycleRef.current.begin();
     closeCurrentWebSocket('Starting a new session');
     outboundQueueRef.current.clear();
@@ -574,6 +594,11 @@ export function useMessenger() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 300);
   };
+
+  const audioCall = useAudioCall({
+    sendSignal: sendCallSignal,
+    notify: showNotification,
+  });
 
   async function fetchAndCacheUser(login) {
     if (!login) return '';
@@ -1969,6 +1994,7 @@ export function useMessenger() {
       if (!isCurrentSocket()) return;
 
       wsRef.current = null;
+      audioCall.endAudioCall({ reason: 'ended', announce: false });
       setWsStatus('offline');
       if (event.code === 1008) {
         void refreshAccessToken(user, sessionGeneration);
@@ -1995,6 +2021,16 @@ export function useMessenger() {
         data = JSON.parse(event.data);
       } catch {
         console.error('[WS] Невалидный JSON:', event.data);
+        return;
+      }
+
+      if (data.type === 'call_rejected') {
+        audioCall.handleCallRejection(data);
+        return;
+      }
+
+      if (CALL_SIGNAL_TYPES.has(data.type)) {
+        await audioCall.handleIncomingCallSignal(data);
         return;
       }
 
@@ -2913,6 +2949,7 @@ export function useMessenger() {
   }
 
   function clearLocalSession(reason) {
+    audioCall.endAudioCall({ reason: 'ended', announce: false });
     sessionLifecycleRef.current.end();
     closeCurrentWebSocket(
       reason === 'switch-account' ? 'Switching account' : 'Logging out'
@@ -3062,6 +3099,12 @@ export function useMessenger() {
     e2eeKey, rotateE2EEKey,
     viewingPartnerProfile, setViewingPartnerProfile,
     contactKeyWarnings,
+    audioCall: audioCall.call,
+    remoteAudioStream: audioCall.remoteStream,
+    startAudioCall: audioCall.startAudioCall,
+    acceptAudioCall: audioCall.acceptAudioCall,
+    declineAudioCall: audioCall.declineAudioCall,
+    endAudioCall: audioCall.endAudioCall,
     toasts, showNotification, dismissToast, // Выводим управление пушами наружу
     handleAuth, sendMessage, sendAttachment, downloadAttachment,
     previewAttachment,
