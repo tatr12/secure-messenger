@@ -97,6 +97,17 @@ test('chat preview identifies outgoing and failed messages truthfully', () => {
   );
   assert.equal(
     getChatPreview({
+      from: 'alice',
+      text: '',
+      attachment: {
+        name: 'voice-safe-id.webm',
+        type: 'audio/webm',
+      },
+    }, 'alice'),
+    'Вы: Голосовое сообщение',
+  );
+  assert.equal(
+    getChatPreview({
       from: 'bob',
       text: '',
       attachment: { name: 'photo.jpg', type: 'image/jpeg' },

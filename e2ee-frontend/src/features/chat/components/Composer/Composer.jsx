@@ -12,7 +12,10 @@ import {
   formatAttachmentSize,
   MAX_ATTACHMENT_BYTES,
 } from '../../../../attachmentCrypto';
-import { isPreviewableImage } from '../../../../attachmentPresentation';
+import {
+  isPlayableVoiceMessage,
+  isPreviewableImage,
+} from '../../../../attachmentPresentation';
 import {
   createVoiceFileName,
   formatRecordingDuration,
@@ -291,7 +294,11 @@ export default function Composer({
             />
           )}
           <div>
-            <strong>{fileError || selectedFile.name}</strong>
+            <strong>
+              {fileError || (isPlayableVoiceMessage(selectedFile)
+                ? 'Голосовое сообщение'
+                : selectedFile.name)}
+            </strong>
             {selectedFile && (
               <span>{formatAttachmentSize(selectedFile.size)}</span>
             )}

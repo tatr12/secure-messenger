@@ -97,6 +97,37 @@
   color: var(--color-text-muted);
 }
 
+.message-card.is-voice-only .message-card__voice,
+.message-card.is-mine.is-voice-only .message-card__voice {
+  background: #eff0f4;
+  color: var(--color-text);
+}
+
+.message-card.is-mine.is-voice-only .message-card__attachment {
+  color: var(--color-text);
+}
+
+.message-card.is-mine.is-voice-only .voice-player__trigger {
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+}
+
+.message-card.is-mine.is-voice-only .voice-player__timeline input {
+  background: linear-gradient(
+    to right,
+    var(--color-accent) var(--voice-progress),
+    rgba(0, 0, 0, 0.15) var(--voice-progress)
+  );
+}
+
+.message-card.is-mine.is-voice-only .voice-player__timeline input::-webkit-slider-thumb {
+  background: var(--color-accent);
+}
+
+.message-card.is-mine.is-voice-only .voice-player__timeline span {
+  color: var(--color-text-secondary);
+}
+
 .message-card__attachment {
   position: relative;
   min-width: 250px;
