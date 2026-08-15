@@ -36,6 +36,33 @@ class RedisManager:
 
         await self.client.publish(channel, json.dumps(data))
 
+    async def consume_rate_limit(
+        self,
+        key: str,
+        *,
+        limit: int,
+        window_seconds: int,
+    ) -> tuple[bool, int]:
+        """Atomically consume one fixed-window request budget in Redis."""
+        if self.client is None:
+            raise RuntimeError("Redis client is unavailable")
+
+        result = await self.client.eval(
+            """
+            local current = redis.call('INCR', KEYS[1])
+            if current == 1 then
+                redis.call('EXPIRE', KEYS[1], ARGV[1])
+            end
+            return {current, redis.call('TTL', KEYS[1])}
+            """,
+            1,
+            key,
+            window_seconds,
+        )
+        count, ttl = (int(value) for value in result)
+        retry_after = max(1, ttl if ttl > 0 else window_seconds)
+        return count <= limit, retry_after
+
     async def subscribe_and_route(self):
         import json
 

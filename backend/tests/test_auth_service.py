@@ -1,8 +1,31 @@
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+from starlette.requests import Request
+
 from app.routers import auth
 from app.security import hash_password, verify_password
+
+
+def make_request() -> Request:
+    return Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/register",
+            "headers": [],
+            "client": ("127.0.0.1", 5000),
+        }
+    )
+
+
+@pytest.fixture(autouse=True)
+def allow_direct_auth_route_tests(monkeypatch):
+    async def allow(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(auth, "enforce_auth_rate_limit", allow)
 
 
 def test_hash_password():
@@ -34,6 +57,7 @@ def test_registration_error_does_not_expose_internal_details(monkeypatch):
     response = asyncio.run(
         auth.register(
             SimpleNamespace(username="alice", email="alice@example.com"),
+            make_request(),
             db=object(),
         )
     )

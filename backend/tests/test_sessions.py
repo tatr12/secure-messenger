@@ -19,6 +19,14 @@ from app.session_tokens import (
 )
 
 
+@pytest.fixture(autouse=True)
+def allow_direct_auth_route_tests(monkeypatch):
+    async def allow(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(auth, "enforce_auth_rate_limit", allow)
+
+
 def make_request(cookie: str | None = None) -> Request:
     headers = []
     if cookie:

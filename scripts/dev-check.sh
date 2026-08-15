@@ -120,7 +120,7 @@ else
   fail "Redis"
 fi
 
-if curl -kfsS --max-time 5 "https://localhost/health" >/dev/null 2>&1; then
+if curl -kfsS --max-time 5 "https://localhost/health/ready" >/dev/null 2>&1; then
   ok "Backend health"
 else
   fail "Backend health"

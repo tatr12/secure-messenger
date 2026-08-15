@@ -44,7 +44,7 @@ nginx-logs:
 # ==========================
 
 health:
-	curl -k https://localhost/health
+	curl -k https://localhost/health/ready
 
 metrics:
 	$(COMPOSE) exec -T backend python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/metrics').read().decode())" | head -30

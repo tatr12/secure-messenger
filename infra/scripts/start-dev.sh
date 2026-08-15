@@ -31,7 +31,7 @@ docker compose \
 echo "4) Checking backend health..."
 sleep 3
 
-if curl -kfsS https://localhost/health >/dev/null; then
+if curl -kfsS https://localhost/health/ready >/dev/null; then
   echo "✅ Backend health: OK"
 else
   echo "❌ Backend health: FAILED"
@@ -41,7 +41,7 @@ fi
 echo ""
 echo "✅ Ready!"
 echo "Application: https://localhost/"
-echo "Backend:     https://localhost/health"
+echo "Backend:     https://localhost/health/ready"
 echo "Metrics:     available through 'make metrics'"
 echo "Grafana:    http://localhost:3000"
 echo "Prometheus: http://localhost:9090"

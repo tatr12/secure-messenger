@@ -99,3 +99,16 @@ git push origin feature/my-feature
 Сервер выдаёт браузеру только краткоживущие TURN credentials для активной
 сессии; shared secret на frontend не передаётся. Проверить локальное окружение
 можно командой `scripts/dev-check.sh`.
+
+## Production: готовность и защита авторизации
+
+- `GET /health` — liveness-проверка процесса;
+- `GET /health/ready` — readiness-проверка PostgreSQL и Redis; Docker healthcheck
+  использует именно её;
+- login, регистрация, подтверждение почты и refresh-сессия ограничены Redis по
+  IP-адресу. Превышение лимита возвращает `429` и `Retry-After`;
+- Redis недоступен — auth-операции временно возвращают `503`, чтобы защита не
+  отключалась незаметно.
+
+Значения `AUTH_*_RATE_*` задаются в `.env`. В production backend не должен быть
+доступен напрямую извне: Nginx передаёт реальный IP через `X-Real-IP`.

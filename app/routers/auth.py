@@ -14,6 +14,7 @@ from app.jwt import access_token_expires_in, create_access_token, decode_access_
 from app.ice_servers import build_ice_servers
 from app.key_envelopes import deserialize_key_envelope, is_key_envelope_v2
 from app.message_protocol import serialize_message
+from app.rate_limits import enforce_auth_rate_limit
 from app.repositories import MessageRepository, SessionRepository, UserRepository
 from app.schemas import (
     E2EEKeyRotationResponseSchema,
@@ -135,7 +136,17 @@ def _key_envelope_payload(
 
 
 @router.post("/register")
-async def register(data: RegisterSchema, db: AsyncSession = Depends(get_db)):
+async def register(
+    data: RegisterSchema,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    await enforce_auth_rate_limit(
+        request,
+        "register",
+        limit=settings.AUTH_REGISTER_RATE_LIMIT,
+        window_seconds=settings.AUTH_REGISTER_RATE_WINDOW_SECONDS,
+    )
     repo = UserRepository(db)
     if await repo.get_by_username(data.username):
         return JSONResponse(
@@ -178,9 +189,16 @@ async def register(data: RegisterSchema, db: AsyncSession = Depends(get_db)):
 
 @router.get("/verify")
 async def verify_email(
+    request: Request,
     token: str = Query(..., description="Verification token"),
     db: AsyncSession = Depends(get_db),
 ):
+    await enforce_auth_rate_limit(
+        request,
+        "verify",
+        limit=settings.AUTH_VERIFY_RATE_LIMIT,
+        window_seconds=settings.AUTH_VERIFY_RATE_WINDOW_SECONDS,
+    )
     # Verify token
     user_data = await verify_token(token)
     if not user_data:
@@ -209,6 +227,12 @@ async def login(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
+    await enforce_auth_rate_limit(
+        request,
+        "login",
+        limit=settings.AUTH_LOGIN_RATE_LIMIT,
+        window_seconds=settings.AUTH_LOGIN_RATE_WINDOW_SECONDS,
+    )
     username = data.get("username")
     password = data.get("password")
 
@@ -264,6 +288,12 @@ async def refresh_session(
     db: AsyncSession = Depends(get_db),
 ):
     response.headers["Cache-Control"] = "no-store"
+    await enforce_auth_rate_limit(
+        request,
+        "refresh",
+        limit=settings.AUTH_REFRESH_RATE_LIMIT,
+        window_seconds=settings.AUTH_REFRESH_RATE_WINDOW_SECONDS,
+    )
     refresh_token = request.cookies.get(settings.SESSION_COOKIE_NAME)
     if not refresh_token:
         return _invalid_session_response("Refresh session required")

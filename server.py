@@ -5,7 +5,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
+from sqlalchemy import text
 
 from app.config import settings
 from app.database import engine, Base, redis_mgr
@@ -72,6 +74,26 @@ Instrumentator().instrument(app).expose(app)
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
+
+
+async def _dependencies_ready() -> bool:
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+        if redis_mgr.client is None:
+            return False
+        await redis_mgr.client.ping()
+        return True
+    except Exception:
+        logger.warning("Readiness check failed", exc_info=True)
+        return False
+
+
+@app.get("/health/ready")
+async def readiness_check():
+    if await _dependencies_ready():
+        return {"status": "ready"}
+    return JSONResponse(status_code=503, content={"status": "not_ready"})
 
 
 app.add_middleware(
