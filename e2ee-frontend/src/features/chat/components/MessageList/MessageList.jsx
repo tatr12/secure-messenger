@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { groupMessagesByDay } from '../../messageDates';
 import DaySeparator from '../DaySeparator/DaySeparator';
 import MessageCard from '../MessageCard/MessageCard';
@@ -25,9 +25,15 @@ export default function MessageList({
   attachmentProcessing = {},
   messageActions = {},
   interactionDisabled = false,
+  focusMessageId = null,
+  onOpenReplyTarget,
+  onFocusHandled,
 }) {
   const listRef = useRef(null);
   const scrollMetricsRef = useRef(null);
+  const messageRefs = useRef(new Map());
+  const focusTimerRef = useRef(null);
+  const [focusedMessageId, setFocusedMessageId] = useState(null);
   const visibleMessages = useMemo(
     () => messages.filter((message) => !message.deleted),
     [messages],
@@ -61,6 +67,28 @@ export default function MessageList({
     };
   }, [firstMessageId, lastMessageId, visibleMessages]);
 
+  useEffect(() => () => {
+    window.clearTimeout(focusTimerRef.current);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!focusMessageId) return;
+
+    const target = messageRefs.current.get(focusMessageId);
+    if (!target) {
+      onFocusHandled?.();
+      return;
+    }
+
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setFocusedMessageId(focusMessageId);
+    window.clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = window.setTimeout(() => {
+      setFocusedMessageId(null);
+    }, 1700);
+    onFocusHandled?.();
+  }, [focusMessageId, onFocusHandled, visibleMessages]);
+
   return (
     <div className="message-list" ref={listRef}>
       {hasOlderMessages && (
@@ -83,6 +111,10 @@ export default function MessageList({
             {group.messages.map((message) => (
               <MessageCard
                 key={message.id}
+                ref={(node) => {
+                  if (node) messageRefs.current.set(message.id, node);
+                  else messageRefs.current.delete(message.id);
+                }}
                 message={message}
                 text={message.text || message.content}
                 time={message.time}
@@ -100,6 +132,7 @@ export default function MessageList({
                 highlightQuery={highlightQuery}
                 onRetry={() => onRetryMessage?.(message.id)}
                 onReply={onReplyMessage}
+                onOpenReplyTarget={onOpenReplyTarget}
                 onEdit={onEditMessage}
                 onDelete={onDeleteMessage}
                 onDeleteForSelf={onDeleteMessageForSelf}
@@ -109,6 +142,7 @@ export default function MessageList({
                 onPreviewAttachment={onPreviewAttachment}
                 messageDeleting={Boolean(messageActions[`message:${message.id}`])}
                 interactionDisabled={interactionDisabled}
+                focused={focusedMessageId === message.id}
               />
             ))}
           </div>

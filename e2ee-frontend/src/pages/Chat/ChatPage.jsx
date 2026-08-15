@@ -393,6 +393,8 @@ export default function ChatPage({ messenger }) {
               chatPartners={messenger.chatPartners}
               contacts={messenger.contacts}
               userCache={messenger.userCache}
+              userProfiles={messenger.userProfiles}
+              historyPartners={messenger.historyPartners}
               messageActions={messenger.conversationActions}
               contactKeyWarning={
                 messenger.contactKeyWarnings[messenger.activeChatUser] || null

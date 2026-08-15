@@ -46,6 +46,8 @@ export default function Conversation({
   chatPartners,
   contacts,
   userCache,
+  userProfiles,
+  historyPartners,
   messageActions,
   contactKeyWarning = null,
 }) {
@@ -54,6 +56,7 @@ export default function Conversation({
   const [composerContext, setComposerContext] = useState(null);
   const [forwardCandidate, setForwardCandidate] = useState(null);
   const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
+  const [replyFocusId, setReplyFocusId] = useState(null);
   const conversationMessages = useMemo(
     () => getConversationMessages(messages, username, activeChatUser),
     [activeChatUser, messages, username],
@@ -195,6 +198,12 @@ export default function Conversation({
         attachmentProcessing={attachmentProcessing}
         messageActions={messageActions}
         interactionDisabled={keyVerificationRequired}
+        focusMessageId={replyFocusId}
+        onOpenReplyTarget={(replyTo) => {
+          setMessageSearch('');
+          setReplyFocusId(replyTo.id);
+        }}
+        onFocusHandled={() => setReplyFocusId(null)}
       />
 
       <Composer
@@ -214,6 +223,8 @@ export default function Conversation({
           chatPartners={chatPartners}
           contacts={contacts}
           userCache={userCache}
+          userProfiles={userProfiles}
+          historyPartners={historyPartners}
           currentUsername={username}
           onForward={onForwardMessage}
           onClose={() => setForwardCandidate(null)}

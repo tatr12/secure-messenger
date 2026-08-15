@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
@@ -61,7 +61,7 @@ function revokeObjectUrl(objectUrlRef) {
   objectUrlRef.current = '';
 }
 
-export default function MessageCard({
+const MessageCard = forwardRef(function MessageCard({
   text,
   time,
   isMine = false,
@@ -77,6 +77,7 @@ export default function MessageCard({
   highlightQuery = '',
   onRetry,
   onReply,
+  onOpenReplyTarget,
   onEdit,
   onDelete,
   onDeleteForSelf,
@@ -86,7 +87,8 @@ export default function MessageCard({
   onPreviewAttachment,
   messageDeleting = false,
   interactionDisabled = false,
-}) {
+  focused = false,
+}, ref) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [attachmentPreview, setAttachmentPreview] = useState(null);
@@ -263,16 +265,25 @@ export default function MessageCard({
   if (deleted) return null;
 
   return (
-    <article className={`message-card ${isMine ? 'is-mine' : ''} ${isPhotoOnly ? 'is-photo-only' : ''} ${isVoiceOnly ? 'is-voice-only' : ''} ${status === 'error' ? 'has-error' : ''}`}>
+    <article
+      ref={ref}
+      className={`message-card ${isMine ? 'is-mine' : ''} ${isPhotoOnly ? 'is-photo-only' : ''} ${isVoiceOnly ? 'is-voice-only' : ''} ${status === 'error' ? 'has-error' : ''} ${focused ? 'is-focused' : ''}`}
+    >
       {replyTo && !replyTo.deleted && (
-        <div className="message-card__reply">
+        <button
+          className="message-card__reply"
+          type="button"
+          disabled={!replyTo.available}
+          title={replyTo.available ? 'Перейти к исходному сообщению' : undefined}
+          onClick={() => onOpenReplyTarget?.(replyTo)}
+        >
           <strong>
             {replyTo.from === currentUsername ? 'Вы' : 'Собеседник'}
           </strong>
           <span>
             {!replyTo.available ? 'Сообщение не загружено' : replyTo.text}
           </span>
-        </div>
+        </button>
       )}
 
       {message.forwarded && (
@@ -619,4 +630,6 @@ export default function MessageCard({
       )}
     </article>
   );
-}
+});
+
+export default MessageCard;

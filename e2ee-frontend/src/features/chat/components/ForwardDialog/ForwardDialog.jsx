@@ -1,53 +1,39 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Forward, Search, X } from 'lucide-react';
+import UserAvatar from '../../../../ui/UserAvatar/UserAvatar';
+import { buildForwardTargets } from '../../forwardTargets';
 
 import './ForwardDialog.css';
-
-function targetLabel(username, userCache, contactsByUsername) {
-  return (
-    userCache[username] ||
-    contactsByUsername.get(username)?.display_name ||
-    username
-  );
-}
 
 export default function ForwardDialog({
   message,
   chatPartners = [],
   contacts = [],
   userCache = {},
+  userProfiles = {},
+  historyPartners = [],
   currentUsername,
   onForward,
   onClose,
 }) {
   const [query, setQuery] = useState('');
   const [submittingTo, setSubmittingTo] = useState('');
-  const contactsByUsername = useMemo(
-    () => new Map(contacts.map((contact) => [contact.username, contact])),
-    [contacts],
-  );
-  const targets = useMemo(() => Array.from(new Set([
-    ...chatPartners,
-    ...contacts.map((contact) => contact.username),
-  ]))
-    .filter((username) => username && username !== currentUsername)
-    .map((username) => ({
-      username,
-      displayName: targetLabel(username, userCache, contactsByUsername),
-    }))
-    .filter(({ username, displayName }) => {
-      const normalizedQuery = query.trim().toLocaleLowerCase('ru-RU');
-      if (!normalizedQuery) return true;
-      return `${displayName} ${username}`
-        .toLocaleLowerCase('ru-RU')
-        .includes(normalizedQuery);
-    }), [
+  const targets = useMemo(() => buildForwardTargets({
     chatPartners,
     contacts,
-    contactsByUsername,
+    historyPartners,
+    userCache,
+    userProfiles,
     currentUsername,
     query,
+  }), [
+    chatPartners,
+    contacts,
+    currentUsername,
+    historyPartners,
+    query,
     userCache,
+    userProfiles,
   ]);
 
   useEffect(() => {
@@ -120,9 +106,13 @@ export default function ForwardDialog({
               disabled={Boolean(submittingTo)}
               onClick={() => forwardTo(target.username)}
             >
-              <span className="forward-dialog__avatar">
-                {target.displayName[0]?.toUpperCase() || 'V'}
-              </span>
+              <UserAvatar
+                avatarUrl={target.avatarUrl}
+                displayName={target.displayName}
+                username={target.username}
+                online={target.online}
+                size="sm"
+              />
               <span>
                 <strong>{target.displayName}</strong>
                 <small>@{target.username}</small>

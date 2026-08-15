@@ -22,17 +22,41 @@
 }
 
 .message-card__reply {
+  display: block;
+  width: 100%;
   min-width: 0;
   margin-bottom: 9px;
   padding: 7px 9px;
+  border: 0;
   border-left: 3px solid currentColor;
   border-radius: 7px;
   background: rgba(0, 0, 0, 0.045);
+  color: inherit;
+  font: inherit;
+  text-align: left;
   opacity: 0.75;
+  cursor: pointer;
 }
 
 .message-card.is-mine .message-card__reply {
   background: rgba(255, 255, 255, 0.1);
+}
+
+.message-card__reply:hover:not(:disabled) {
+  opacity: 1;
+}
+
+.message-card__reply:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.message-card__reply:disabled {
+  cursor: default;
+}
+
+.message-card.is-focused {
+  animation: message-card-focus 1.7s ease both;
 }
 
 .message-card__reply strong,
@@ -572,6 +596,16 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes message-card-focus {
+  0%, 100% {
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.04);
+  }
+
+  28%, 66% {
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.42), 0 10px 26px rgba(0, 0, 0, 0.13);
   }
 }
 
