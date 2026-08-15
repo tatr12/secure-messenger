@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   Bell,
   BellOff,
+  FolderOpen,
   MoreHorizontal,
   Phone,
   Pin,
@@ -24,6 +25,7 @@ export default function TopBar({
   onAudioCall,
   onVideoCall,
   onOpenProfile,
+  onOpenMedia,
   chatPreference = {},
   preferenceSaving = false,
   onTogglePin,
@@ -152,6 +154,16 @@ export default function TopBar({
                 <Search size={17} />
                 Найти сообщение
               </button>
+              {onOpenMedia && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runMenuAction(onOpenMedia)}
+                >
+                  <FolderOpen size={17} />
+                  Медиа и файлы
+                </button>
+              )}
               <div className="topbar__menu-divider" role="separator" />
               <button
                 type="button"

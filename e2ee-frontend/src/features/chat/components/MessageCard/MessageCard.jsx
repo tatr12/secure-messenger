@@ -8,6 +8,7 @@ import {
   File,
   Forward,
   LoaderCircle,
+  Mic,
   MoreHorizontal,
   Pencil,
   Reply,
@@ -16,7 +17,10 @@ import {
   X,
 } from 'lucide-react';
 import { formatAttachmentSize } from '../../../../attachmentCrypto';
-import { isPreviewableImage } from '../../../../attachmentPresentation';
+import {
+  isPlayableVoiceMessage,
+  isPreviewableImage,
+} from '../../../../attachmentPresentation';
 import { MESSAGE_REACTIONS } from '../../messageEvents';
 import { getMessageStatusLabel } from '../../messageStatus';
 
@@ -87,13 +91,17 @@ export default function MessageCard({
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [attachmentPreview, setAttachmentPreview] = useState(null);
   const [inlineImageUrl, setInlineImageUrl] = useState('');
+  const [voiceUrl, setVoiceUrl] = useState('');
   const attachmentElementRef = useRef(null);
+  const voiceElementRef = useRef(null);
   const inlineImageUrlRef = useRef('');
+  const voiceUrlRef = useRef('');
   const dialogPreviewUrlRef = useRef('');
   const previewAttachmentRef = useRef(onPreviewAttachment);
   const attachmentRef = useRef(attachment);
   const isMountedRef = useRef(true);
   const isImageAttachment = isPreviewableImage(attachment);
+  const isVoiceAttachment = isPlayableVoiceMessage(attachment);
   const statusLabel = getMessageStatusLabel(status);
   const statusIcon = {
     sending: <Clock3 size={13} />,
@@ -118,6 +126,7 @@ export default function MessageCard({
     return () => {
       isMountedRef.current = false;
       revokeObjectUrl(inlineImageUrlRef);
+      revokeObjectUrl(voiceUrlRef);
       revokeObjectUrl(dialogPreviewUrlRef);
     };
   }, []);
@@ -169,6 +178,43 @@ export default function MessageCard({
       revokeObjectUrl(inlineImageUrlRef);
     };
   }, [attachment?.id, attachment?.type, isImageAttachment]);
+
+  useEffect(() => {
+    if (!isVoiceAttachment || !voiceElementRef.current) return undefined;
+
+    let cancelled = false;
+    const loadVoice = async () => {
+      const currentAttachment = attachmentRef.current;
+      if (!currentAttachment) return;
+
+      const blob = await previewAttachmentRef.current?.(currentAttachment, {
+        notifyOnError: false,
+      });
+      if (!blob || cancelled || !isMountedRef.current) return;
+
+      revokeObjectUrl(voiceUrlRef);
+      const objectUrl = URL.createObjectURL(blob);
+      voiceUrlRef.current = objectUrl;
+      setVoiceUrl(objectUrl);
+    };
+
+    const observer = typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        void loadVoice();
+      }, { rootMargin: '160px 0px' })
+      : null;
+
+    if (observer) observer.observe(voiceElementRef.current);
+    else void loadVoice();
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      revokeObjectUrl(voiceUrlRef);
+    };
+  }, [attachment?.id, attachment?.type, isVoiceAttachment]);
 
   const openAttachmentPreview = async () => {
     if (!isImageAttachment) return;
@@ -233,7 +279,7 @@ export default function MessageCard({
               ref={isImageAttachment ? attachmentElementRef : null}
               className={`message-card__attachment ${
                 inlineImageUrl ? 'has-image-preview' : ''
-              }`}
+              } ${isVoiceAttachment ? 'is-voice-message' : ''}`}
             >
               {isImageAttachment ? (
                 <>
@@ -274,6 +320,30 @@ export default function MessageCard({
                     </div>
                   )}
                 </>
+              ) : isVoiceAttachment ? (
+                <div
+                  className="message-card__voice"
+                  ref={voiceElementRef}
+                  aria-label="Голосовое сообщение"
+                >
+                  <span className="message-card__voice-icon">
+                    <Mic size={19} />
+                  </span>
+                  <div>
+                    <strong>Голосовое сообщение</strong>
+                    {voiceUrl ? (
+                      <audio controls preload="metadata" src={voiceUrl}>
+                        Ваш браузер не поддерживает воспроизведение аудио.
+                      </audio>
+                    ) : (
+                      <small>
+                        {attachmentProcessing
+                          ? <LoaderCircle className="is-spinning" size={14} />
+                          : 'Расшифровываем аудио…'}
+                      </small>
+                    )}
+                  </div>
+                </div>
               ) : (
                 <div className="message-card__attachment-details">
                   <span className="message-card__attachment-icon">
@@ -444,7 +514,7 @@ export default function MessageCard({
                       <Forward size={15} />
                       Переслать
                     </button>
-                    {isImageAttachment && (
+                    {(isImageAttachment || isVoiceAttachment) && (
                       <button
                         type="button"
                         role="menuitem"
@@ -454,7 +524,7 @@ export default function MessageCard({
                         ))}
                       >
                         <Download size={15} />
-                        Сохранить фото
+                        {isVoiceAttachment ? 'Сохранить аудио' : 'Сохранить фото'}
                       </button>
                     )}
                     {isMine && (

@@ -1,6 +1,6 @@
 .composer {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto auto 1fr auto;
   align-items: center;
   gap: var(--space-3);
 
@@ -76,6 +76,56 @@
   border: 1px solid var(--color-border);
   border-radius: 9px;
   background: var(--color-surface-soft);
+}
+
+.composer__voice-recording {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: -4px 42px 0;
+  padding: 9px 12px;
+  border: 1px solid rgba(206, 73, 73, 0.25);
+  border-radius: 10px;
+  background: rgba(206, 73, 73, 0.06);
+  color: #a83f3f;
+}
+
+.composer__voice-recording-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #d65353;
+  animation: composer-recording-pulse 1.1s ease-in-out infinite;
+}
+
+.composer__voice-recording strong {
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.composer__voice-recording time {
+  margin-left: auto;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.composer__voice-recording button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.composer__voice-recording button:hover {
+  background: rgba(206, 73, 73, 0.12);
 }
 
 .composer__attachment-preview {
@@ -177,6 +227,11 @@
   transform: scale(0.96);
 }
 
+.composer__voice-trigger.is-recording {
+  background: rgba(206, 73, 73, 0.13);
+  color: #c64d4d;
+}
+
 .composer__field {
   height: 46px;
   padding: 0 14px;
@@ -219,4 +274,11 @@
   background: var(--color-accent) !important;
   color: var(--color-text-inverse) !important;
   box-shadow: var(--shadow-sm);
+}
+
+@keyframes composer-recording-pulse {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.78);
+  }
 }

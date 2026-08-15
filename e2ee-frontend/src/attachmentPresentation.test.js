@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { isPreviewableImage } from './attachmentPresentation.js';
+import {
+  isPlayableVoiceMessage,
+  isPreviewableImage,
+} from './attachmentPresentation.js';
 
 test('only safe raster image types can be previewed', () => {
   assert.equal(isPreviewableImage({ type: 'image/jpeg' }), true);
@@ -10,4 +13,19 @@ test('only safe raster image types can be previewed', () => {
   assert.equal(isPreviewableImage({ type: 'image/svg+xml' }), false);
   assert.equal(isPreviewableImage({ type: 'text/plain' }), false);
   assert.equal(isPreviewableImage(), false);
+});
+
+test('only generated audio attachments are rendered as voice messages', () => {
+  assert.equal(
+    isPlayableVoiceMessage({ type: 'audio/webm', name: 'voice-safe-id.webm' }),
+    true,
+  );
+  assert.equal(
+    isPlayableVoiceMessage({ type: 'audio/webm', name: 'recording.webm' }),
+    false,
+  );
+  assert.equal(
+    isPlayableVoiceMessage({ type: 'text/plain', name: 'voice-note.txt' }),
+    false,
+  );
 });

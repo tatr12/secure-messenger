@@ -6,6 +6,7 @@ import {
 } from '../../conversationMessages';
 import Composer from '../Composer/Composer';
 import ForwardDialog from '../ForwardDialog/ForwardDialog';
+import MediaGallery from '../MediaGallery/MediaGallery';
 import MessageList from '../MessageList/MessageList';
 import TopBar from '../TopBar/TopBar';
 
@@ -51,6 +52,7 @@ export default function Conversation({
   const [messageSearch, setMessageSearch] = useState('');
   const [composerContext, setComposerContext] = useState(null);
   const [forwardCandidate, setForwardCandidate] = useState(null);
+  const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
   const conversationMessages = useMemo(
     () => getConversationMessages(messages, username, activeChatUser),
     [activeChatUser, messages, username],
@@ -97,6 +99,7 @@ export default function Conversation({
           onAudioCall={() => onUnavailableAction('Аудиозвонки')}
           onVideoCall={() => onUnavailableAction('Видеозвонки')}
           onOpenProfile={onOpenProfile}
+          onOpenMedia={() => setMediaGalleryOpen(true)}
           chatPreference={chatPreference}
           preferenceSaving={preferenceSaving}
           onTogglePin={onTogglePin}
@@ -210,6 +213,15 @@ export default function Conversation({
           currentUsername={username}
           onForward={onForwardMessage}
           onClose={() => setForwardCandidate(null)}
+        />
+      )}
+
+      {mediaGalleryOpen && (
+        <MediaGallery
+          messages={conversationMessages}
+          onPreviewAttachment={onPreviewAttachment}
+          onDownloadAttachment={onDownloadAttachment}
+          onClose={() => setMediaGalleryOpen(false)}
         />
       )}
     </section>

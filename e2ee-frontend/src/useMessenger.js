@@ -50,7 +50,10 @@ import {
   encryptAttachmentFile,
   sanitizeAttachmentName,
 } from './attachmentCrypto';
-import { isPreviewableImage } from './attachmentPresentation';
+import {
+  isPlayableVoiceMessage,
+  isPreviewableImage,
+} from './attachmentPresentation';
 import { buildWebSocketProtocols, buildWebSocketUrl } from './websocketUrl';
 import { formatMessageTime } from './features/chat/messageDates';
 import { advanceMessageStatus } from './features/chat/messageStatus';
@@ -2519,7 +2522,10 @@ export function useMessenger() {
   }
 
   async function previewAttachment(attachment, options) {
-    if (!isPreviewableImage(attachment)) return null;
+    if (
+      !isPreviewableImage(attachment) &&
+      !isPlayableVoiceMessage(attachment)
+    ) return null;
     return decryptAttachmentToBlob(attachment, options);
   }
 

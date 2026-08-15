@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 
 import {
+  Mic,
   Paperclip,
+  Square,
   Smile,
   Send,
   X,
@@ -11,6 +13,12 @@ import {
   MAX_ATTACHMENT_BYTES,
 } from '../../../../attachmentCrypto';
 import { isPreviewableImage } from '../../../../attachmentPresentation';
+import {
+  createVoiceFileName,
+  formatRecordingDuration,
+  MAX_VOICE_RECORDING_MS,
+  selectVoiceMimeType,
+} from '../../../../voiceRecording';
 
 import './Composer.css';
 
@@ -28,8 +36,17 @@ export default function Composer({
   const [selectedFilePreviewUrl, setSelectedFilePreviewUrl] = useState('');
   const [fileError, setFileError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordingDuration, setRecordingDuration] = useState(0);
   const fileInputRef = useRef(null);
   const selectedFilePreviewUrlRef = useRef('');
+  const mediaRecorderRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const recordingChunksRef = useRef([]);
+  const recordingStartedAtRef = useRef(0);
+  const recordingTimerRef = useRef(null);
+  const discardRecordingRef = useRef(false);
+  const isMountedRef = useRef(true);
   const busy = uploading || submitting || disabled;
 
   const revokeSelectedFilePreview = () => {
@@ -47,10 +64,37 @@ export default function Composer({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  useEffect(() => () => {
-    if (selectedFilePreviewUrlRef.current) {
-      URL.revokeObjectURL(selectedFilePreviewUrlRef.current);
+  const clearRecordingTimer = () => {
+    if (recordingTimerRef.current) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
     }
+  };
+
+  const stopRecordingStream = () => {
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      discardRecordingRef.current = true;
+      clearRecordingTimer();
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== 'inactive') {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        recorder.stop();
+      }
+      mediaRecorderRef.current = null;
+      recordingChunksRef.current = [];
+      stopRecordingStream();
+      if (selectedFilePreviewUrlRef.current) {
+        URL.revokeObjectURL(selectedFilePreviewUrlRef.current);
+      }
+    };
   }, []);
 
   const handleSubmit = async (event) => {
@@ -96,6 +140,91 @@ export default function Composer({
     }
   };
 
+  const stopVoiceRecording = ({ discard = false } = {}) => {
+    discardRecordingRef.current = discard;
+    clearRecordingTimer();
+    const recorder = mediaRecorderRef.current;
+    if (recorder?.state && recorder.state !== 'inactive') {
+      recorder.stop();
+      return;
+    }
+    stopRecordingStream();
+    if (isMountedRef.current) {
+      setRecording(false);
+      setRecordingDuration(0);
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if (busy || context?.mode === 'edit' || selectedFile || recording) return;
+    if (!navigator.mediaDevices?.getUserMedia || !globalThis.MediaRecorder) {
+      setFileError('Запись голоса не поддерживается этим браузером');
+      return;
+    }
+
+    setFileError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!isMountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      mediaStreamRef.current = stream;
+      const mimeType = selectVoiceMimeType(MediaRecorder.isTypeSupported);
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      recordingChunksRef.current = [];
+      discardRecordingRef.current = false;
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recordingChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const chunks = recordingChunksRef.current;
+        const discarded = discardRecordingRef.current;
+        const recordedMimeType = recorder.mimeType || mimeType || 'audio/webm';
+        recordingChunksRef.current = [];
+        mediaRecorderRef.current = null;
+        clearRecordingTimer();
+        stopRecordingStream();
+
+        if (!isMountedRef.current) return;
+        setRecording(false);
+        setRecordingDuration(0);
+        if (discarded) return;
+
+        const blob = new Blob(chunks, { type: recordedMimeType });
+        if (blob.size < 1) {
+          setFileError('Не удалось записать голосовое сообщение');
+          return;
+        }
+        selectFile(new File(
+          [blob],
+          createVoiceFileName(recordedMimeType),
+          { type: recordedMimeType },
+        ));
+      };
+      recorder.start();
+      recordingStartedAtRef.current = Date.now();
+      setRecordingDuration(0);
+      setRecording(true);
+      recordingTimerRef.current = window.setInterval(() => {
+        if (!isMountedRef.current) return;
+        const elapsed = Date.now() - recordingStartedAtRef.current;
+        setRecordingDuration(elapsed);
+        if (elapsed >= MAX_VOICE_RECORDING_MS) stopVoiceRecording();
+      }, 250);
+    } catch (error) {
+      stopRecordingStream();
+      mediaRecorderRef.current = null;
+      console.warn('[Voice] Не удалось получить доступ к микрофону', error);
+      setFileError('Не удалось получить доступ к микрофону');
+    }
+  };
+
   return (
     <form
       className="composer"
@@ -123,6 +252,22 @@ export default function Composer({
               if (context.mode === 'edit') setText('');
               onCancelContext?.();
             }}
+          >
+            <X size={17} />
+          </button>
+        </div>
+      )}
+
+      {recording && (
+        <div className="composer__voice-recording" role="status">
+          <span className="composer__voice-recording-dot" />
+          <strong>Запись голосового сообщения</strong>
+          <time>{formatRecordingDuration(recordingDuration)}</time>
+          <button
+            type="button"
+            aria-label="Отменить запись"
+            title="Отменить запись"
+            onClick={() => stopVoiceRecording({ discard: true })}
           >
             <X size={17} />
           </button>
@@ -166,10 +311,24 @@ export default function Composer({
         type="button" 
         aria-label="Добавить файл" 
         title="Добавить файл"
-        disabled={busy || context?.mode === 'edit'}
+        disabled={busy || recording || context?.mode === 'edit'}
         onClick={() => fileInputRef.current?.click()}
       >
         <Paperclip size={19} strokeWidth={1.8} />
+      </button>
+
+      <button
+        className={`composer__voice-trigger ${recording ? 'is-recording' : ''}`}
+        type="button"
+        aria-label={recording ? 'Остановить запись' : 'Записать голосовое сообщение'}
+        title={recording ? 'Остановить запись' : 'Записать голосовое сообщение'}
+        disabled={busy || Boolean(selectedFile) || context?.mode === 'edit'}
+        onClick={() => {
+          if (recording) stopVoiceRecording();
+          else void startVoiceRecording();
+        }}
+      >
+        {recording ? <Square size={16} fill="currentColor" /> : <Mic size={19} />}
       </button>
 
       <label className="composer__field">
@@ -188,7 +347,7 @@ export default function Composer({
               : 'Сообщение...'}
           aria-label="Сообщение"
           autoFocus={Boolean(context)}
-          disabled={busy}
+          disabled={busy || recording}
         />
       </label>
 
@@ -197,7 +356,7 @@ export default function Composer({
         type="submit"
         aria-label="Отправить"
         title="Отправить"
-        disabled={busy || (!text.trim() && !selectedFile) || Boolean(fileError)}
+        disabled={busy || recording || (!text.trim() && !selectedFile) || Boolean(fileError)}
       >
         <Send size={18} strokeWidth={1.9} />
       </button>
