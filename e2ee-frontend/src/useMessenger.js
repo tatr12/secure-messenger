@@ -75,6 +75,7 @@ import {
 } from './features/chat/messageEvents';
 import { createMessageEventQueue } from './features/chat/messageEventQueue';
 import { CALL_SIGNAL_TYPES } from './callProtocol';
+import { requestCallIceServers } from './callIceServers';
 import { useAudioCall } from './useAudioCall';
 
 // Укажи путь к звуковому файлу (из папки public или внешний URL)
@@ -598,6 +599,7 @@ export function useMessenger() {
 
   const audioCall = useAudioCall({
     sendSignal: sendCallSignal,
+    getIceServers: () => requestCallIceServers(sessionTokenRef.current),
     notify: showNotification,
     onCallStarted: ({ peer, mediaType }) => {
       recordCallEvent({ peer, phase: 'started', mediaType });

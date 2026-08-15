@@ -11,6 +11,7 @@ from app.config import settings
 from app.database import get_db, redis_mgr
 from app.dependencies import AuthContext, get_current_auth, get_current_user, security
 from app.jwt import access_token_expires_in, create_access_token, decode_access_token
+from app.ice_servers import build_ice_servers
 from app.key_envelopes import deserialize_key_envelope, is_key_envelope_v2
 from app.message_protocol import serialize_message
 from app.repositories import MessageRepository, SessionRepository, UserRepository
@@ -407,6 +408,30 @@ async def get_key_envelope(
         encrypted_private_key=current_user.encrypted_private_key,
         private_key_iv=current_user.private_key_iv,
     )
+
+
+@router.get("/me/call-ice")
+async def get_call_ice_servers(
+    response: Response,
+    current_user=Depends(get_current_user),
+):
+    """Return public STUN and short-lived TURN credentials for one session."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        ice_servers = build_ice_servers(
+            username=current_user.username,
+            stun_urls=settings.WEBRTC_STUN_URLS,
+            turn_urls=settings.WEBRTC_TURN_URLS,
+            turn_shared_secret=settings.TURN_SHARED_SECRET,
+            turn_credential_ttl_seconds=settings.TURN_CREDENTIAL_TTL_SECONDS,
+        )
+    except ValueError as error:
+        logger.error("Invalid WebRTC ICE configuration: %s", error)
+        raise HTTPException(
+            status_code=503,
+            detail="WebRTC relay configuration is unavailable",
+        ) from error
+    return {"ice_servers": ice_servers}
 
 
 @router.get(

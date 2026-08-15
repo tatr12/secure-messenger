@@ -48,6 +48,7 @@ function getMediaErrorMessage(error, mediaType = 'audio') {
 
 export function useAudioCall({
   sendSignal,
+  getIceServers,
   notify,
   onCallStarted,
   onCallEnded,
@@ -64,6 +65,7 @@ export function useAudioCall({
   const pendingCandidatesRef = useRef([]);
   const callTimeoutRef = useRef(null);
   const sendSignalRef = useRef(sendSignal);
+  const getIceServersRef = useRef(getIceServers);
   const notifyRef = useRef(notify);
   const onCallStartedRef = useRef(onCallStarted);
   const onCallEndedRef = useRef(onCallEnded);
@@ -72,10 +74,11 @@ export function useAudioCall({
 
   useEffect(() => {
     sendSignalRef.current = sendSignal;
+    getIceServersRef.current = getIceServers;
     notifyRef.current = notify;
     onCallStartedRef.current = onCallStarted;
     onCallEndedRef.current = onCallEnded;
-  }, [notify, onCallEnded, onCallStarted, sendSignal]);
+  }, [getIceServers, notify, onCallEnded, onCallStarted, sendSignal]);
 
   const setCallState = (nextCall) => {
     callRef.current = nextCall;
@@ -200,8 +203,15 @@ export function useAudioCall({
     }
   };
 
-  const createPeerConnection = (callId, peer) => {
-    const connection = new RTCPeerConnection({ iceServers: [] });
+  const createPeerConnection = async (callId, peer) => {
+    let iceServers = [];
+    try {
+      iceServers = await getIceServersRef.current?.() || [];
+    } catch (error) {
+      console.warn('[Call] Не удалось получить TURN-настройки', error);
+    }
+    if (callRef.current.callId !== callId) return null;
+    const connection = new RTCPeerConnection({ iceServers });
     const incomingStream = new MediaStream();
     peerConnectionRef.current = connection;
     setRemoteStream(incomingStream);
@@ -314,7 +324,11 @@ export function useAudioCall({
       localStreamRef.current = stream;
       cameraTrackRef.current = stream.getVideoTracks()[0] || null;
       setLocalStream(stream);
-      const connection = createPeerConnection(callId, target);
+      const connection = await createPeerConnection(callId, target);
+      if (!connection || callRef.current.callId !== callId) {
+        connection?.close();
+        return false;
+      }
       stream.getTracks().forEach((track) => connection.addTrack(track, stream));
       const offer = await connection.createOffer();
       await connection.setLocalDescription(offer);
@@ -371,7 +385,14 @@ export function useAudioCall({
       localStreamRef.current = stream;
       cameraTrackRef.current = stream.getVideoTracks()[0] || null;
       setLocalStream(stream);
-      const connection = createPeerConnection(currentCall.callId, currentCall.peer);
+      const connection = await createPeerConnection(
+        currentCall.callId,
+        currentCall.peer,
+      );
+      if (!connection || callRef.current.callId !== currentCall.callId) {
+        connection?.close();
+        return false;
+      }
       stream.getTracks().forEach((track) => connection.addTrack(track, stream));
       await connection.setRemoteDescription(offer);
       await flushPendingCandidates(currentCall.callId);

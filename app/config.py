@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     ATTACHMENT_MAX_CIPHERTEXT_BYTES: int = 5 * 1024 * 1024 + 16
     ATTACHMENT_USER_QUOTA_BYTES: int = 100 * 1024 * 1024
+    WEBRTC_STUN_URLS: str = ""
+    WEBRTC_TURN_URLS: str = ""
+    TURN_SHARED_SECRET: str = ""
+    TURN_CREDENTIAL_TTL_SECONDS: int = 3600
 
     @property
     def cors_origins(self) -> list[str]:

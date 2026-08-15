@@ -10,6 +10,7 @@ COMPOSE_FILES=(
 
 PASS=0
 FAIL=0
+VITE_PORT="${VITE_PORT:-5174}"
 
 green="\033[0;32m"
 red="\033[0;31m"
@@ -41,6 +42,11 @@ check_http() {
   fi
 }
 
+read_env_value() {
+  local key="$1"
+  sed -n "s/^${key}=//p" .env | tail -n 1 | sed -e 's/^"//' -e 's/"$//'
+}
+
 echo
 echo "========================================"
 echo "       VØIDEN Infrastructure Check"
@@ -54,6 +60,23 @@ else
   echo
   echo "Docker is not running. Start Docker Desktop."
   exit 1
+fi
+
+if [ -f .env ]; then
+  tls_cert_path="$(read_env_value TLS_CERT_PATH)"
+  tls_key_path="$(read_env_value TLS_KEY_PATH)"
+  if [ -n "$tls_cert_path" ] && [ -r "$tls_cert_path" ]; then
+    ok "TLS certificate"
+  else
+    fail "TLS certificate"
+  fi
+  if [ -n "$tls_key_path" ] && [ -r "$tls_key_path" ]; then
+    ok "TLS private key"
+  else
+    fail "TLS private key"
+  fi
+else
+  fail "Environment file"
 fi
 
 if docker compose --env-file .env "${COMPOSE_FILES[@]}" ps >/dev/null 2>&1; then
@@ -112,7 +135,7 @@ check_http "Prometheus" "http://localhost:9090/-/healthy"
 check_http "Grafana" "http://localhost:3000/api/health"
 check_http "Mailpit UI" "http://localhost:8025"
 
-if curl -fsS --max-time 3 "http://localhost:5173" >/dev/null 2>&1; then
+if curl -fsS --max-time 3 "http://localhost:${VITE_PORT}" >/dev/null 2>&1; then
   ok "Frontend Vite"
 else
   warn "Frontend Vite" "not running"

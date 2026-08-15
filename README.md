@@ -55,7 +55,7 @@ npm run dev
 
 
 Frontend:
-http://127.0.0.1:5173
+http://127.0.0.1:5174
 
 
 Backend:
@@ -81,3 +81,21 @@ git push origin feature/my-feature
 
 
 Далее создать Pull Request в GitHub.
+
+
+## Production: TLS и звонки
+
+Для production Nginx требует существующие локальные пути `TLS_CERT_PATH` и
+`TLS_KEY_PATH` из `.env`. Ключ сертификата не хранится в репозитории.
+
+Аудио- и видеозвонки требуют HTTPS. Для соединения пользователей из разных
+сетей настройте STUN/TURN в `.env`:
+
+- `WEBRTC_STUN_URLS` — список `stun:` / `stuns:` URL через запятую;
+- `WEBRTC_TURN_URLS` — список `turn:` / `turns:` URL через запятую;
+- `TURN_SHARED_SECRET` — secret для coturn `static-auth-secret`, только в `.env`;
+- `TURN_CREDENTIAL_TTL_SECONDS` — срок жизни выдаваемой TURN-подписи.
+
+Сервер выдаёт браузеру только краткоживущие TURN credentials для активной
+сессии; shared secret на frontend не передаётся. Проверить локальное окружение
+можно командой `scripts/dev-check.sh`.
