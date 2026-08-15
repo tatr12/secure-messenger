@@ -8,7 +8,6 @@ import {
   File,
   Forward,
   LoaderCircle,
-  Mic,
   MoreHorizontal,
   Pencil,
   Reply,
@@ -23,6 +22,7 @@ import {
 } from '../../../../attachmentPresentation';
 import { MESSAGE_REACTIONS } from '../../messageEvents';
 import { getMessageStatusLabel } from '../../messageStatus';
+import VoicePlayer from '../VoicePlayer/VoicePlayer';
 
 import './MessageCard.css';
 
@@ -92,6 +92,7 @@ export default function MessageCard({
   const [attachmentPreview, setAttachmentPreview] = useState(null);
   const [inlineImageUrl, setInlineImageUrl] = useState('');
   const [voiceUrl, setVoiceUrl] = useState('');
+  const [imageActionsVisible, setImageActionsVisible] = useState(false);
   const attachmentElementRef = useRef(null);
   const voiceElementRef = useRef(null);
   const inlineImageUrlRef = useRef('');
@@ -115,6 +116,12 @@ export default function MessageCard({
     !['sending', 'error'].includes(status)
   );
   const canDeleteForSelf = Number.isInteger(message?.serverId);
+  const isPhotoOnly = (
+    isImageAttachment &&
+    !String(text ?? '').trim() &&
+    !replyTo &&
+    !message.forwarded
+  );
 
   const releaseAttachmentPreview = () => {
     revokeObjectUrl(dialogPreviewUrlRef);
@@ -247,49 +254,54 @@ export default function MessageCard({
     action?.(message);
   };
 
+  if (deleted) return null;
+
   return (
-    <article className={`message-card ${isMine ? 'is-mine' : ''} ${deleted ? 'is-deleted' : ''} ${status === 'error' ? 'has-error' : ''}`}>
-      {replyTo && (
+    <article className={`message-card ${isMine ? 'is-mine' : ''} ${isPhotoOnly ? 'is-photo-only' : ''} ${status === 'error' ? 'has-error' : ''}`}>
+      {replyTo && !replyTo.deleted && (
         <div className="message-card__reply">
           <strong>
             {replyTo.from === currentUsername ? 'Вы' : 'Собеседник'}
           </strong>
           <span>
-            {!replyTo.available
-              ? 'Сообщение не загружено'
-              : replyTo.deleted
-                ? 'Сообщение удалено'
-                : replyTo.text}
+            {!replyTo.available ? 'Сообщение не загружено' : replyTo.text}
           </span>
         </div>
       )}
 
-      {deleted ? (
-        <p className="message-card__deleted">Сообщение удалено</p>
-      ) : (
-        <>
-          {message.forwarded && (
-            <p className="message-card__forwarded">
-              <Forward size={13} />
-              Переслано
-            </p>
-          )}
-          {attachment && (
-            <div
-              ref={isImageAttachment ? attachmentElementRef : null}
-              className={`message-card__attachment ${
-                inlineImageUrl ? 'has-image-preview' : ''
-              } ${isVoiceAttachment ? 'is-voice-message' : ''}`}
-            >
+      {message.forwarded && (
+        <p className="message-card__forwarded">
+          <Forward size={13} />
+          Переслано
+        </p>
+      )}
+      {attachment && (
+        <div
+          ref={isImageAttachment ? attachmentElementRef : null}
+          className={`message-card__attachment ${
+            inlineImageUrl ? 'has-image-preview' : ''
+          } ${isVoiceAttachment ? 'is-voice-message' : ''}`}
+        >
               {isImageAttachment ? (
                 <>
                   {inlineImageUrl ? (
                     <button
                       className="message-card__image-preview"
                       type="button"
-                      aria-label={`Открыть ${attachment.name}`}
-                      title="Открыть изображение"
-                      onClick={openAttachmentPreview}
+                      aria-label={imageActionsVisible
+                        ? `Открыть ${attachment.name}`
+                        : `Показать действия с ${attachment.name}`}
+                      title={imageActionsVisible
+                        ? 'Открыть изображение'
+                        : 'Показать действия'}
+                      onClick={() => {
+                        if (imageActionsVisible) {
+                          void openAttachmentPreview();
+                          return;
+                        }
+                        setImageActionsVisible(true);
+                        setDeleteConfirm(false);
+                      }}
                     >
                       <img
                         src={inlineImageUrl}
@@ -303,7 +315,7 @@ export default function MessageCard({
                         : 'Загружаем защищённое фото…'}
                     </div>
                   )}
-                  {actionsAvailable && (
+                  {imageActionsVisible && actionsAvailable && (
                     <div className="message-card__image-actions">
                       <button
                         className="message-card__image-actions-trigger"
@@ -326,15 +338,10 @@ export default function MessageCard({
                   ref={voiceElementRef}
                   aria-label="Голосовое сообщение"
                 >
-                  <span className="message-card__voice-icon">
-                    <Mic size={19} />
-                  </span>
                   <div>
                     <strong>Голосовое сообщение</strong>
                     {voiceUrl ? (
-                      <audio controls preload="metadata" src={voiceUrl}>
-                        Ваш браузер не поддерживает воспроизведение аудио.
-                      </audio>
+                      <VoicePlayer key={voiceUrl} src={voiceUrl} />
                     ) : (
                       <small>
                         {attachmentProcessing
@@ -370,17 +377,15 @@ export default function MessageCard({
                   </span>
                 </div>
               )}
-            </div>
-          )}
-          {text && (
-            <p className="message-card__text">
-              {highlightText(text, highlightQuery)}
-            </p>
-          )}
-        </>
+        </div>
+      )}
+      {text && (
+        <p className="message-card__text">
+          {highlightText(text, highlightQuery)}
+        </p>
       )}
 
-      {!deleted && reactions.length > 0 && (
+      {reactions.length > 0 && (
         <div className="message-card__reactions">
           {reactions.map((reaction) => (
             <button
@@ -399,7 +404,7 @@ export default function MessageCard({
       )}
 
       <div className="message-card__meta">
-        {edited && !deleted && <span>изменено</span>}
+        {edited && <span>изменено</span>}
         <time>{time}</time>
 
         {isMine && (
@@ -514,6 +519,16 @@ export default function MessageCard({
                       <Forward size={15} />
                       Переслать
                     </button>
+                    {isImageAttachment && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => runAction(openAttachmentPreview)}
+                      >
+                        <File size={15} />
+                        Открыть фото
+                      </button>
+                    )}
                     {(isImageAttachment || isVoiceAttachment) && (
                       <button
                         type="button"

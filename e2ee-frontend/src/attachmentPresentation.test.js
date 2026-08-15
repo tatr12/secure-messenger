@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  getVoiceAttachmentMimeType,
   isPlayableVoiceMessage,
   isPreviewableImage,
 } from './attachmentPresentation.js';
@@ -19,6 +20,20 @@ test('only generated audio attachments are rendered as voice messages', () => {
   assert.equal(
     isPlayableVoiceMessage({ type: 'audio/webm', name: 'voice-safe-id.webm' }),
     true,
+  );
+  assert.equal(
+    getVoiceAttachmentMimeType({
+      type: 'audio/webm;codecs=opus',
+      name: 'voice-safe-id.webm',
+    }),
+    'audio/webm',
+  );
+  assert.equal(
+    getVoiceAttachmentMimeType({
+      type: 'application/octet-stream',
+      name: 'voice-safe-id.webm',
+    }),
+    'audio/webm',
   );
   assert.equal(
     isPlayableVoiceMessage({ type: 'audio/webm', name: 'recording.webm' }),

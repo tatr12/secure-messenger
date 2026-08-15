@@ -51,6 +51,7 @@ import {
   sanitizeAttachmentName,
 } from './attachmentCrypto';
 import {
+  getVoiceAttachmentMimeType,
   isPlayableVoiceMessage,
   isPreviewableImage,
 } from './attachmentPresentation';
@@ -2472,7 +2473,9 @@ export function useMessenger() {
       plaintext = await decryptAttachmentCiphertext(ciphertext, attachment);
       if (!lifecycle.isActive(sessionGeneration)) return null;
 
-      const blob = new Blob([plaintext], { type: attachment.type });
+      const blob = new Blob([plaintext], {
+        type: getVoiceAttachmentMimeType(attachment) || attachment.type,
+      });
       new Uint8Array(plaintext).fill(0);
       plaintext = null;
       return blob;
@@ -2660,7 +2663,7 @@ export function useMessenger() {
     const file = new File(
       [blob],
       sanitizeAttachmentName(sourceAttachment.name),
-      { type: sourceAttachment.type || blob.type },
+      { type: blob.type || sourceAttachment.type },
     );
     return sendAttachment(targetUsername, file, messageToForward.text || '', {
       forwarded: true,

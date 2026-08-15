@@ -28,9 +28,16 @@ export default function MessageList({
 }) {
   const listRef = useRef(null);
   const scrollMetricsRef = useRef(null);
-  const messageGroups = useMemo(() => groupMessagesByDay(messages), [messages]);
-  const firstMessageId = messages[0]?.id ?? null;
-  const lastMessageId = messages.at(-1)?.id ?? null;
+  const visibleMessages = useMemo(
+    () => messages.filter((message) => !message.deleted),
+    [messages],
+  );
+  const messageGroups = useMemo(
+    () => groupMessagesByDay(visibleMessages),
+    [visibleMessages],
+  );
+  const firstMessageId = visibleMessages[0]?.id ?? null;
+  const lastMessageId = visibleMessages.at(-1)?.id ?? null;
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -52,7 +59,7 @@ export default function MessageList({
       lastMessageId,
       scrollHeight: list.scrollHeight,
     };
-  }, [firstMessageId, lastMessageId, messages]);
+  }, [firstMessageId, lastMessageId, visibleMessages]);
 
   return (
     <div className="message-list" ref={listRef}>
@@ -67,7 +74,7 @@ export default function MessageList({
         </button>
       )}
 
-      {messages.length === 0 ? (
+      {visibleMessages.length === 0 ? (
         <div className="message-list__empty">{emptyMessage}</div>
       ) : (
         messageGroups.map((group) => (

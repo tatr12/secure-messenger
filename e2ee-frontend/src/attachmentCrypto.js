@@ -13,6 +13,13 @@ const AES_GCM_TAG_BYTES = 16;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MIME_TYPE_PATTERN = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
 
+function normalizeMimeType(value) {
+  const rawType = String(value ?? '').split(';', 1)[0].trim().slice(0, 100);
+  return MIME_TYPE_PATTERN.test(rawType)
+    ? rawType.toLowerCase()
+    : 'application/octet-stream';
+}
+
 function getWebCrypto() {
   if (!globalThis.crypto?.subtle) {
     throw new Error('Web Crypto API недоступен');
@@ -77,10 +84,7 @@ export function normalizeAttachmentMetadata(value) {
   ivBytes.fill(0);
   if (!hasValidKeyMaterial) return null;
 
-  const rawType = String(value.type ?? '').trim().slice(0, 100);
-  const type = MIME_TYPE_PATTERN.test(rawType)
-    ? rawType.toLowerCase()
-    : 'application/octet-stream';
+  const type = normalizeMimeType(value.type);
 
   return {
     protocol: ATTACHMENT_PROTOCOL,
@@ -142,9 +146,7 @@ export async function encryptAttachmentFile(file, attachmentId) {
         key: arrayBufferToBase64(rawKey),
         iv: arrayBufferToBase64(iv.buffer),
         name: sanitizeAttachmentName(file.name),
-        type: MIME_TYPE_PATTERN.test(file.type ?? '')
-          ? file.type.toLowerCase()
-          : 'application/octet-stream',
+        type: normalizeMimeType(file.type),
         size: file.size,
       },
     };

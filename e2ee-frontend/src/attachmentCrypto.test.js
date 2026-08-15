@@ -61,6 +61,18 @@ test('attachment metadata is normalized before rendering or download', () => {
   assert.equal(sanitizeAttachmentName('  '), 'attachment.bin');
 });
 
+test('audio codecs are removed from encrypted attachment MIME metadata', async () => {
+  const encrypted = await encryptAttachmentFile(
+    makeFile([1, 2, 3], {
+      name: 'voice-safe-id.webm',
+      type: 'audio/webm;codecs=opus',
+    }),
+    ATTACHMENT_ID,
+  );
+
+  assert.equal(encrypted.metadata.type, 'audio/webm');
+});
+
 test('empty and oversized attachments are rejected before upload', async () => {
   await assert.rejects(
     encryptAttachmentFile(makeFile([]), ATTACHMENT_ID),

@@ -15,6 +15,28 @@ const PLAYABLE_AUDIO_TYPES = new Set([
   'audio/wav',
 ]);
 
+const LEGACY_VOICE_FILE_TYPES = new Map([
+  ['webm', 'audio/webm'],
+  ['ogg', 'audio/ogg'],
+  ['m4a', 'audio/mp4'],
+  ['wav', 'audio/wav'],
+]);
+
+function normalizeMediaType(value) {
+  return String(value ?? '').split(';', 1)[0].trim().toLowerCase();
+}
+
+export function getVoiceAttachmentMimeType(attachment) {
+  const type = normalizeMediaType(attachment?.type);
+  if (PLAYABLE_AUDIO_TYPES.has(type)) return type;
+
+  const name = String(attachment?.name ?? '').trim().toLowerCase();
+  const legacyMatch = /^voice-[a-z0-9-]+\.(webm|ogg|m4a|wav)$/.exec(name);
+  return type === 'application/octet-stream' && legacyMatch
+    ? LEGACY_VOICE_FILE_TYPES.get(legacyMatch[1])
+    : '';
+}
+
 export function isPreviewableImage(attachment) {
   return PREVIEWABLE_IMAGE_TYPES.has(
     String(attachment?.type ?? '').trim().toLowerCase(),
@@ -22,7 +44,6 @@ export function isPreviewableImage(attachment) {
 }
 
 export function isPlayableVoiceMessage(attachment) {
-  const type = String(attachment?.type ?? '').trim().toLowerCase();
   const name = String(attachment?.name ?? '').trim().toLowerCase();
-  return PLAYABLE_AUDIO_TYPES.has(type) && name.startsWith('voice-');
+  return Boolean(getVoiceAttachmentMimeType(attachment)) && name.startsWith('voice-');
 }

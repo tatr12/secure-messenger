@@ -2,6 +2,7 @@ export function getConversationMessages(messages, currentUsername, partnerUserna
   if (!currentUsername || !partnerUsername) return [];
 
   return messages.filter((message) => {
+    if (message.deleted) return false;
     const isOutgoing =
       message.from === currentUsername && message.to === partnerUsername;
     const isIncoming =
@@ -55,6 +56,7 @@ export function buildChatSummaries(
   );
 
   messages.forEach((message, index) => {
+    if (message.deleted) return;
     const partner = getPartnerUsername(message, currentUsername);
     if (!partner) return;
 
@@ -114,7 +116,6 @@ export function filterChatSummaries(summaries, filter) {
 
 export function getChatPreview(message, currentUsername, hasHistory = false) {
   if (!message) return hasHistory ? 'История доступна' : 'Начать диалог';
-  if (message.deleted) return 'Сообщение удалено';
 
   const text = String(message.text ?? message.content ?? '').trim();
   const attachmentLabel = message.attachment

@@ -1,6 +1,12 @@
 const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
-const MAX_AVATAR_DATA_URL_LENGTH = 700_000;
+const MAX_AVATAR_PAYLOAD_BYTES = 512 * 1024;
 const AVATAR_EDGE = 512;
+
+export function getAvatarDataUrlPayloadBytes(value) {
+  const payload = String(value ?? '').split(',', 2)[1] || '';
+  const padding = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
+  return Math.floor((payload.length * 3) / 4) - padding;
+}
 
 function loadImage(sourceUrl) {
   return new Promise((resolve, reject) => {
@@ -36,7 +42,7 @@ export async function prepareAvatarDataUrl(file) {
     context.drawImage(image, 0, 0, width, height);
 
     const avatarDataUrl = canvas.toDataURL('image/jpeg', 0.84);
-    if (avatarDataUrl.length > MAX_AVATAR_DATA_URL_LENGTH) {
+    if (getAvatarDataUrlPayloadBytes(avatarDataUrl) > MAX_AVATAR_PAYLOAD_BYTES) {
       throw new Error('Фото слишком детализировано. Выберите другое изображение');
     }
     return avatarDataUrl;

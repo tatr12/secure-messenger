@@ -22,6 +22,25 @@ test('active conversation contains messages only for the selected partner', () =
   assert.deepEqual(conversation.map((message) => message.id), [1, 2]);
 });
 
+test('deleted messages disappear from conversations and chat previews', () => {
+  const conversation = getConversationMessages([
+    { id: 1, from: 'alice', to: 'bob', text: 'visible' },
+    { id: 2, from: 'bob', to: 'alice', text: '', deleted: true },
+  ], 'alice', 'bob');
+  const [summary] = buildChatSummaries(
+    ['bob'],
+    [
+      { id: 1, from: 'alice', to: 'bob', text: 'visible', status: 'sent' },
+      { id: 2, from: 'bob', to: 'alice', text: '', deleted: true },
+    ],
+    'alice',
+  );
+
+  assert.deepEqual(conversation.map((message) => message.id), [1]);
+  assert.equal(summary.lastMessage.id, 1);
+  assert.equal(getChatPreview(summary.lastMessage, 'alice'), 'Вы: visible');
+});
+
 test('conversation search is case-insensitive and preserves message order', () => {
   const conversation = getConversationMessages(messages, 'alice', 'bob');
   const results = searchConversationMessages(conversation, 'АЛИСА');
@@ -75,10 +94,6 @@ test('chat preview identifies outgoing and failed messages truthfully', () => {
   assert.equal(
     getChatPreview({ from: 'alice', text: 'Ответ', status: 'error' }, 'alice'),
     'Не отправлено: Ответ',
-  );
-  assert.equal(
-    getChatPreview({ from: 'alice', text: '', deleted: true }, 'alice'),
-    'Сообщение удалено',
   );
   assert.equal(
     getChatPreview({
