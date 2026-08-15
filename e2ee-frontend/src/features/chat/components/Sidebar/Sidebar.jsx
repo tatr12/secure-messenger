@@ -1,6 +1,6 @@
 import {
+  Radio,
   MessageCircle,
-  Users,
   Phone,
   Folder,
   Settings,
@@ -13,7 +13,7 @@ import './Sidebar.css';
 const navigationItems = [
   { id: 'chats', label: 'Чаты', icon: MessageCircle },
   { id: 'contacts', label: 'Контакты', icon: User },
-  { id: 'groups', label: 'Группы', icon: Users },
+  { id: 'channels', label: 'Каналы', icon: Radio },
   { id: 'calls', label: 'Звонки', icon: Phone },
   { id: 'files', label: 'Файлы', icon: Folder },
 ];

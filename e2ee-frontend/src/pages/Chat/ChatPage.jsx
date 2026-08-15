@@ -14,6 +14,7 @@ import Sidebar from '../../features/chat/components/Sidebar/Sidebar';
 import ContactsPanel from '../../features/contacts/components/ContactsPanel/ContactsPanel';
 import AudioCallDialog from '../../features/calls/components/AudioCallDialog/AudioCallDialog';
 import CallHistoryPanel from '../../features/calls/components/CallHistoryPanel/CallHistoryPanel';
+import ChannelsPanel from '../../features/channels/components/ChannelsPanel/ChannelsPanel';
 import PartnerProfileDialog from '../../features/profile/components/PartnerProfileDialog/PartnerProfileDialog';
 import UserAvatar from '../../ui/UserAvatar/UserAvatar';
 
@@ -69,8 +70,13 @@ export default function ChatPage({ messenger }) {
             setActiveSection('calls');
             return;
           }
+          if (section === 'channels') {
+            setActiveSection('channels');
+            void messenger.loadPublicChannels('');
+            void messenger.loadMyChannels();
+            return;
+          }
           const sectionNames = {
-            groups: 'Группы',
             files: 'Файлы',
           };
           messenger.showNotification(
@@ -272,6 +278,20 @@ export default function ChatPage({ messenger }) {
           onRemoveContact={messenger.removeContact}
           onStartChat={openChatFromContacts}
           onOpenProfile={messenger.inspectPartnerProfile}
+        />
+      ) : activeSection === 'channels' ? (
+        <ChannelsPanel
+          publicChannels={messenger.publicChannels}
+          myChannels={messenger.myChannels}
+          loading={messenger.channelsLoading}
+          actions={messenger.channelActions}
+          onLoadPublicChannels={messenger.loadPublicChannels}
+          onLoadMyChannels={messenger.loadMyChannels}
+          onCreateChannel={messenger.createChannel}
+          onSubscribe={messenger.subscribeToChannel}
+          onUnsubscribe={messenger.unsubscribeFromChannel}
+          onLoadPosts={messenger.loadChannelPosts}
+          onPublishPost={messenger.publishChannelPost}
         />
       ) : activeSection === 'calls' ? (
         <CallHistoryPanel

@@ -36,6 +36,15 @@ import {
   removeContact as removeContactRequest,
 } from './contactsApi';
 import {
+  createChannel as createChannelRequest,
+  listChannelPosts as listChannelPostsRequest,
+  listMyChannels as listMyChannelsRequest,
+  listPublicChannels as listPublicChannelsRequest,
+  publishChannelPost as publishChannelPostRequest,
+  subscribeToChannel as subscribeToChannelRequest,
+  unsubscribeFromChannel as unsubscribeFromChannelRequest,
+} from './channelsApi';
+import {
   clearConversationForSelf as clearConversationForSelfRequest,
   deleteConversationForBoth as deleteConversationForBothRequest,
   hideMessageForSelf as hideMessageForSelfRequest,
@@ -90,6 +99,14 @@ function sortContacts(contacts) {
       second.display_name || second.username,
       'ru',
     ) || first.username.localeCompare(second.username)
+  ));
+}
+
+function upsertChannel(channels, nextChannel) {
+  const hasChannel = channels.some((channel) => channel.slug === nextChannel.slug);
+  if (!hasChannel) return [nextChannel, ...channels];
+  return channels.map((channel) => (
+    channel.slug === nextChannel.slug ? nextChannel : channel
   ));
 }
 
@@ -165,6 +182,10 @@ export function useMessenger() {
   const [contacts, setContacts] = useState([]);
   const [contactsLoading, setContactsLoading] = useState(false);
   const [contactActions, setContactActions] = useState({});
+  const [publicChannels, setPublicChannels] = useState([]);
+  const [myChannels, setMyChannels] = useState([]);
+  const [channelsLoading, setChannelsLoading] = useState(false);
+  const [channelActions, setChannelActions] = useState({});
   const [conversationActions, setConversationActions] = useState({});
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
@@ -192,6 +213,7 @@ export function useMessenger() {
   const attachmentOperationIdsRef = useRef(new Set());
   const pendingAttachmentDeletesRef = useRef(new Map());
   const contactKeyWarningNotifiedRef = useRef(new Set());
+  const publicChannelRequestRef = useRef(0);
 
   if (sessionLifecycleRef.current === null) {
     sessionLifecycleRef.current = createSessionLifecycle();
@@ -414,6 +436,10 @@ export function useMessenger() {
     setContacts([]);
     setContactsLoading(false);
     setContactActions({});
+    setPublicChannels([]);
+    setMyChannels([]);
+    setChannelsLoading(false);
+    setChannelActions({});
     setConversationActions({});
     setContactKeyWarnings({});
     setWsStatus('offline');
@@ -1103,6 +1129,256 @@ export function useMessenger() {
         setContactActions((current) => {
           const next = { ...current };
           delete next[contactUsername];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function requestChannelApi(request, sessionGeneration) {
+    const lifecycle = sessionLifecycleRef.current;
+    try {
+      return await request();
+    } catch (error) {
+      if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+        throw error;
+      }
+      await refreshAccessToken(username, sessionGeneration);
+      if (!lifecycle.isActive(sessionGeneration)) return null;
+      return request();
+    }
+  }
+
+  async function loadPublicChannels(query = '') {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return [];
+
+    const requestId = publicChannelRequestRef.current + 1;
+    publicChannelRequestRef.current = requestId;
+    setChannelsLoading(true);
+    try {
+      const loadedChannels = await requestChannelApi(
+        () => listPublicChannelsRequest(sessionTokenRef.current, { query }),
+        sessionGeneration,
+      );
+      if (
+        loadedChannels == null ||
+        !lifecycle.isActive(sessionGeneration) ||
+        requestId !== publicChannelRequestRef.current
+      ) return [];
+
+      setPublicChannels(loadedChannels);
+      return loadedChannels;
+    } catch (error) {
+      if (
+        lifecycle.isActive(sessionGeneration) &&
+        requestId === publicChannelRequestRef.current
+      ) {
+        console.error('[Channels] Не удалось загрузить публичные каналы', error);
+        showNotification(
+          error.message || 'Не удалось загрузить публичные каналы.',
+          'error',
+        );
+      }
+      return [];
+    } finally {
+      if (
+        lifecycle.isActive(sessionGeneration) &&
+        requestId === publicChannelRequestRef.current
+      ) {
+        setChannelsLoading(false);
+      }
+    }
+  }
+
+  async function loadMyChannels() {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return [];
+
+    try {
+      const loadedChannels = await requestChannelApi(
+        () => listMyChannelsRequest(sessionTokenRef.current),
+        sessionGeneration,
+      );
+      if (loadedChannels == null || !lifecycle.isActive(sessionGeneration)) return [];
+      setMyChannels(loadedChannels);
+      return loadedChannels;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось загрузить мои каналы', error);
+        showNotification(
+          error.message || 'Не удалось загрузить ваши каналы.',
+          'error',
+        );
+      }
+      return [];
+    }
+  }
+
+  async function createChannel(data) {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return null;
+
+    setChannelActions((current) => ({ ...current, create: 'creating' }));
+    try {
+      const channel = await requestChannelApi(
+        () => createChannelRequest(sessionTokenRef.current, data),
+        sessionGeneration,
+      );
+      if (channel == null || !lifecycle.isActive(sessionGeneration)) return null;
+
+      setMyChannels((current) => upsertChannel(current, channel));
+      if (channel.visibility === 'public') {
+        setPublicChannels((current) => upsertChannel(current, channel));
+      }
+      showNotification(`Канал «${channel.title}» создан.`, 'success');
+      return channel;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось создать канал', error);
+        showNotification(error.message || 'Не удалось создать канал.', 'error');
+      }
+      return null;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setChannelActions((current) => {
+          const next = { ...current };
+          delete next.create;
+          return next;
+        });
+      }
+    }
+  }
+
+  async function subscribeToChannel(slug) {
+    if (!slug) return null;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return null;
+
+    const actionKey = `subscribe:${slug}`;
+    setChannelActions((current) => ({ ...current, [actionKey]: 'subscribing' }));
+    try {
+      const channel = await requestChannelApi(
+        () => subscribeToChannelRequest(sessionTokenRef.current, slug),
+        sessionGeneration,
+      );
+      if (channel == null || !lifecycle.isActive(sessionGeneration)) return null;
+
+      setPublicChannels((current) => upsertChannel(current, channel));
+      setMyChannels((current) => upsertChannel(current, channel));
+      showNotification(`Вы подписались на «${channel.title}».`, 'success');
+      return channel;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось подписаться на канал', error);
+        showNotification(error.message || 'Не удалось подписаться на канал.', 'error');
+      }
+      return null;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setChannelActions((current) => {
+          const next = { ...current };
+          delete next[actionKey];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function unsubscribeFromChannel(slug) {
+    if (!slug) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    const actionKey = `unsubscribe:${slug}`;
+    setChannelActions((current) => ({ ...current, [actionKey]: 'unsubscribing' }));
+    try {
+      await requestChannelApi(
+        () => unsubscribeFromChannelRequest(sessionTokenRef.current, slug),
+        sessionGeneration,
+      );
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      setMyChannels((current) => current.filter((channel) => channel.slug !== slug));
+      setPublicChannels((current) => current.map((channel) => (
+        channel.slug === slug
+          ? { ...channel, is_subscribed: false, role: null }
+          : channel
+      )));
+      showNotification('Подписка на канал отменена.', 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось отменить подписку', error);
+        showNotification(error.message || 'Не удалось отменить подписку.', 'error');
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setChannelActions((current) => {
+          const next = { ...current };
+          delete next[actionKey];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function loadChannelPosts(slug) {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration) || !slug) return null;
+
+    try {
+      const posts = await requestChannelApi(
+        () => listChannelPostsRequest(sessionTokenRef.current, slug),
+        sessionGeneration,
+      );
+      return lifecycle.isActive(sessionGeneration) ? posts : null;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось загрузить публикации', error);
+        showNotification(error.message || 'Не удалось загрузить публикации.', 'error');
+      }
+      return null;
+    }
+  }
+
+  async function publishChannelPost(slug, data) {
+    if (!slug) return null;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return null;
+
+    const actionKey = `post:${slug}`;
+    setChannelActions((current) => ({ ...current, [actionKey]: 'publishing' }));
+    try {
+      const post = await requestChannelApi(
+        () => publishChannelPostRequest(sessionTokenRef.current, slug, data),
+        sessionGeneration,
+      );
+      if (post == null || !lifecycle.isActive(sessionGeneration)) return null;
+      showNotification('Публикация отправлена.', 'success');
+      return post;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось опубликовать запись', error);
+        showNotification(error.message || 'Не удалось опубликовать запись.', 'error');
+      }
+      return null;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setChannelActions((current) => {
+          const next = { ...current };
+          delete next[actionKey];
           return next;
         });
       }
@@ -3080,6 +3356,10 @@ export function useMessenger() {
     setContacts([]);
     setContactsLoading(false);
     setContactActions({});
+    setPublicChannels([]);
+    setMyChannels([]);
+    setChannelsLoading(false);
+    setChannelActions({});
     setConversationActions({});
     setSessions([]);
     setSessionsLoading(false);
@@ -3151,6 +3431,10 @@ export function useMessenger() {
     searchQuery, setSearchQuery,
     searchResults,
     contacts, contactsLoading, contactActions,
+    publicChannels, myChannels, channelsLoading, channelActions,
+    loadPublicChannels, loadMyChannels, createChannel,
+    subscribeToChannel, unsubscribeFromChannel,
+    loadChannelPosts, publishChannelPost,
     conversationActions,
     loadContacts, addContact, removeContact,
     sessions, sessionsLoading, loadSessions, revokeDeviceSession,
