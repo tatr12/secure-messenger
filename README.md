@@ -11,9 +11,7 @@ Private encrypted messenger MVP.
 - создавать и публиковать записи могут владелец и администраторы канала.
 
 Публикации каналов в v1 хранятся на сервере и **не являются E2EE**. Для
-сквозного зашифрованного общения используйте личные чаты. Вложения каналов,
-реакции и комментарии будут добавляться отдельными этапами с самостоятельной
-моделью доступа.
+сквозного зашифрованного общения используйте личные чаты. Публикации поддерживают реакции. Вложения и комментарии в каналах пока недоступны.
 
 Стек:
 
@@ -35,66 +33,57 @@ Infrastructure:
 - Nginx
 
 
-## Запуск проекта
+## Локальная разработка
 
+Используйте Docker Compose из корня проекта и Node.js 22.12+ (или 24 LTS).
+Для локальных тестов Python нужен Python 3.12. При первом запуске скопируйте
+`.env.example` в `.env`, задайте пароль PostgreSQL и тот же пароль в
+`DATABASE_URL`. Для новой установки сгенерируйте приватный
+`JWT_SECRET_KEY` командой `openssl rand -hex 32`. Для существующего
+окружения сохраните действующий `.env`.
 
-### 1. Клонирование
-
-git clone git@github.com:tatr12/secure-messenger.git
-
-cd secure-messenger
-
-
-### 2. Создать env
-
-cp .env.example .env
-
-
-Заполнить необходимые параметры.
-
-
-### 3. Запуск backend
-
-docker compose up -d
-
-
-### 4. Frontend
-
+```sh
+make start
 cd e2ee-frontend
-
-npm install
-
+npm ci
 npm run dev
+```
 
+- Frontend и ссылки из Mailpit: [127.0.0.1:5174](http://127.0.0.1:5174/).
+- Backend readiness: [127.0.0.1:8000/health/ready](http://127.0.0.1:8000/health/ready).
+- Почта разработки: [Mailpit](http://127.0.0.1:8026/).
+- Из корня проекта: `make status`, `make backend-logs`, `make stop`.
+  Backend запускает Alembic перед Uvicorn. Проверка ревизии:
+  `docker compose exec -T backend alembic current`.
 
-Frontend:
-http://127.0.0.1:5174
+Используйте один origin во всех браузерных профилях. Старый Vite на 5173
+или браузерный origin `localhost` хранят отдельные локальные данные. При
+сбое доставки письма повторите регистрацию с тем же логином, email и
+паролем. Ссылка действует 15 минут. После истечения срока тот же процесс
+создаёт новую ссылку. После перезагрузки приложения введите пароль, чтобы
+разблокировать ключи для истории.
 
+### Проверки
 
-Backend:
-http://127.0.0.1:8000
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements/dev.txt
+make check
+cd e2ee-frontend
+npm run lint && npm test && npm run build
+```
 
+Для smoke test нужны Chrome и отдельное тестовое окружение.
 
-## Важно
+```sh
+.venv/bin/python -m pip install playwright
+.venv/bin/python scripts/smoke-browser.py --origin http://127.0.0.1:5174 --mailpit http://127.0.0.1:8026
+```
 
-Не работать напрямую в main.
-
-Создать свою ветку:
-
-git checkout -b feature/my-feature
-
-
-После изменений:
-
-git add .
-
-git commit -m "description"
-
-git push origin feature/my-feature
-
-
-Далее создать Pull Request в GitHub.
-
+Укажите свои тестовые адреса при необходимости. Скрипт регистрирует три
+учётные записи, в том числе одну для проверки доступа постороннего. Он
+создаёт сообщения, вложения и каналы и расходует обычную квоту регистрации.
+Камера и микрофон в нём синтетические.
 
 ## Production: TLS и звонки
 
@@ -110,8 +99,8 @@ git push origin feature/my-feature
 - `TURN_CREDENTIAL_TTL_SECONDS` — срок жизни выдаваемой TURN-подписи.
 
 Сервер выдаёт браузеру только краткоживущие TURN credentials для активной
-сессии; shared secret на frontend не передаётся. Проверить локальное окружение
-можно командой `scripts/dev-check.sh`.
+сессии; shared secret на frontend не передаётся. Для проверки отдельного
+стека TLS и мониторинга используйте `scripts/dev-check.sh`.
 
 ## Production: готовность и защита авторизации
 
