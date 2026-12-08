@@ -169,6 +169,7 @@ export default function AudioCallDialog({
           </div>
         ) : (
           <div className={`audio-call__pulse ${isActive ? 'is-active' : ''}`}>
+            <RemoteMedia call={call} mediaRef={mediaRef} />
             <UserAvatar
               avatarUrl={profile?.avatar_url}
               displayName={displayName}
