@@ -8,7 +8,6 @@ from pydantic import BaseModel, EmailStr, Field, field_validator, model_validato
 
 from app.e2ee_keys import get_public_key_fingerprint
 
-
 CHANNEL_SLUG_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9_]{1,62}[a-z0-9])?$")
 
 

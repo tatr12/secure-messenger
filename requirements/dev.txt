@@ -1,8 +1,8 @@
 -r base.txt
 
 pytest
-httpx2==2.10.0
+httpx2==2.12.0
 ruff==0.15.18
-black==25.1.0
+black==26.10.1
 pwdlib
 pre-commit

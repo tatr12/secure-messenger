@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException, Response
-from jose import jwt
+import jwt
 from starlette.requests import Request
 
 from app.config import settings
