@@ -19,8 +19,7 @@ WORKDIR /app
 
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && rm -rf /var/lib/apt/lists/* \
-    && python -m pip uninstall -y setuptools
+    && rm -rf /var/lib/apt/lists/*
 
 ENV VIRTUAL_ENV=/opt/venv
 ENV PATH="$VIRTUAL_ENV/bin:$PATH"
@@ -28,6 +27,8 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 COPY --from=builder /opt/venv /opt/venv
+RUN python -m pip uninstall -y pip \
+    && /usr/local/bin/python -m pip uninstall -y pip
 
 COPY app ./app
 COPY backend/alembic ./backend/alembic
