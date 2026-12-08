@@ -2050,8 +2050,14 @@ export function useMessenger() {
         });
 
         if (!resp.ok) {
-          const data = await resp.json();
-          showNotification(data.detail || "Ошибка регистрации", "error");
+          const { detail } = await resp.json();
+          const validationMessage = Array.isArray(detail)
+            ? detail.find((issue) => typeof issue?.msg === 'string')?.msg
+            : null;
+          showNotification(
+            (typeof detail === 'string' ? detail : validationMessage) || "Ошибка регистрации",
+            "error",
+          );
           return;
         }
 
