@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db, redis_mgr
@@ -31,6 +32,8 @@ CALL_END_REASONS = {"busy", "cancelled", "ended", "rejected"}
 CALL_MEDIA_TYPES = {"audio", "video"}
 MAX_CALL_SDP_CHARS = 16_000
 MAX_CALL_CANDIDATE_CHARS = 2_000
+PRESENCE_HEARTBEAT_SECONDS = 30
+PRESENCE_LEASE_SECONDS = 90
 
 
 class MessageProtocolError(ValueError):
@@ -261,6 +264,7 @@ async def websocket_endpoint(
     username = context.user.username
     session_id = context.session.id if context.session else None
     connection_id = session_id or f"legacy-{uuid4()}"
+    presence_lease_id = uuid4().hex
     access_token_expires_at = float(context.payload["exp"])
 
     await socket_manager.connect(
@@ -269,23 +273,33 @@ async def websocket_endpoint(
         websocket,
         subprotocol=selected_protocol,
     )
-    await redis_mgr.set_online(username)
     repo = MessageRepository(db)
     users = UserRepository(db)
+    next_heartbeat = 0.0
 
     try:
         while True:
+            seconds_until_expiry = access_token_expires_at - time.time()
+            if seconds_until_expiry <= 0:
+                await websocket.close(code=1008, reason="Access token expired")
+                break
+            now = time.monotonic()
+            if now >= next_heartbeat:
+                await redis_mgr.set_online(
+                    username, presence_lease_id, PRESENCE_LEASE_SECONDS
+                )
+                next_heartbeat = now + PRESENCE_HEARTBEAT_SECONDS
             try:
-                seconds_until_expiry = access_token_expires_at - time.time()
-                if seconds_until_expiry <= 0:
-                    await websocket.close(code=1008, reason="Access token expired")
-                    break
-
                 text_data = await asyncio.wait_for(
                     websocket.receive_text(),
-                    timeout=seconds_until_expiry,
+                    timeout=min(seconds_until_expiry, next_heartbeat - now),
                 )
+            except TimeoutError:
+                continue
+            except (WebSocketDisconnect, RuntimeError):
+                break
 
+            try:
                 if session_id and not await SessionRepository(db).get_active_by_id(
                     session_id,
                     user_id=context.user.id,
@@ -431,11 +445,6 @@ async def websocket_endpoint(
                         logger.warning("WebSocket message acknowledgement failed")
                     await redis_mgr.publish_message("messenger_routing", packet)
 
-            except WebSocketDisconnect:
-                break  # <-- выходим из while, не continue
-            except TimeoutError:
-                await websocket.close(code=1008, reason="Access token expired")
-                break
             except json.JSONDecodeError:
                 logger.warning("Invalid WebSocket JSON payload")
                 continue
@@ -443,11 +452,12 @@ async def websocket_endpoint(
                 logger.exception("WebSocket request processing failed")
                 continue
 
+    except RedisError:
+        logger.warning("WebSocket presence unavailable")
+        await websocket.close(code=1011, reason="Presence temporarily unavailable")
     finally:
         socket_manager.disconnect(username, connection_id, websocket)
-
-        if not socket_manager.has_connections(username):
-            await redis_mgr.set_offline(username)
-            logger.info("WebSocket connection closed")
-        else:
-            logger.info("WebSocket connection replaced by an active session")
+        try:
+            await redis_mgr.set_offline(username, presence_lease_id)
+        except RedisError:
+            logger.warning("WebSocket presence lease will expire")

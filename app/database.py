@@ -1,4 +1,5 @@
 import logging
+import time
 
 import redis.asyncio as aioredis
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -22,14 +23,22 @@ class RedisManager:
     def connect(self):
         self.client = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
 
-    async def set_online(self, username: str):
-        await self.client.set(f"status:{username}", "online")
+    async def set_online(self, username: str, lease_id: str, ttl: int):
+        key = f"presence:{username}"
+        now = time.time()
+        async with self.client.pipeline() as transaction:
+            transaction.zremrangebyscore(key, "-inf", now)
+            transaction.zadd(key, {lease_id: now + ttl})
+            transaction.expire(key, ttl * 2)
+            await transaction.execute()
 
-    async def set_offline(self, username: str):
-        await self.client.delete(f"status:{username}")
+    async def set_offline(self, username: str, lease_id: str):
+        await self.client.zrem(f"presence:{username}", lease_id)
 
     async def check_online(self, username: str) -> bool:
-        return bool(await self.client.exists(f"status:{username}"))
+        return bool(
+            await self.client.zcount(f"presence:{username}", f"({time.time()}", "+inf")
+        )
 
     async def publish_message(self, channel: str, data: dict):
         import json
@@ -77,12 +86,7 @@ class RedisManager:
             try:
                 packet = json.loads(raw["data"])
                 if packet.get("type") == "session_revoked":
-                    disconnected_users = await socket_manager.close_session(
-                        packet.get("session_id", "")
-                    )
-                    for disconnected_user in disconnected_users:
-                        if not socket_manager.has_connections(disconnected_user):
-                            await self.set_offline(disconnected_user)
+                    await socket_manager.close_session(packet.get("session_id", ""))
                     continue
 
                 recipient = packet.get("to")

@@ -77,14 +77,13 @@ class ConnectionManager:
             if websocket is None:
                 continue
 
+            if not user_connections:
+                del self.active_connections[username]
             disconnected_users.append(username)
             try:
                 await websocket.close(code=1008, reason="Session revoked")
             except Exception:
                 logger.info("Revoked WebSocket was already closed")
-
-            if not user_connections:
-                del self.active_connections[username]
 
         return disconnected_users
 
