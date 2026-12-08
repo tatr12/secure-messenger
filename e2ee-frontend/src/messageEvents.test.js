@@ -58,6 +58,20 @@ test('legacy plaintext remains a normal readable message', () => {
   assert.equal(event.legacy, true);
 });
 
+test('unsupported message envelopes do not render protocol JSON in previews', () => {
+  const event = parseMessageEvent(JSON.stringify({
+    protocol: 'voiden.message-event',
+    version: 999,
+    kind: 'message',
+    text: 'unknown format',
+  }), transport());
+  const [message] = materializeMessageEvents([event], 'bob');
+
+  assert.equal(message.text, 'Неподдерживаемый формат сообщения');
+  assert.equal(event.legacy, false);
+  assert.equal(parseMessageEvent('{"name":"legacy"}', transport()).text, '{"name":"legacy"}');
+});
+
 test('reply metadata is inside the versioned encrypted envelope', () => {
   const event = parse(
     createMessageEnvelope({

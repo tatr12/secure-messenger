@@ -157,12 +157,7 @@ function fallbackEventId(transport) {
 function parseEnvelope(plaintext) {
   try {
     const value = JSON.parse(plaintext);
-    if (
-      value?.protocol !== MESSAGE_EVENT_PROTOCOL ||
-      value.version !== MESSAGE_EVENT_VERSION ||
-      !EVENT_KINDS.has(value.kind)
-    ) return null;
-    return value;
+    return value?.protocol === MESSAGE_EVENT_PROTOCOL ? value : null;
   } catch {
     return null;
   }
@@ -184,14 +179,20 @@ export function parseMessageEvent(plaintext, transport = {}) {
     status: transport.status ?? 'sent',
   };
 
-  if (!envelope) {
+  if (
+    !envelope ||
+    envelope.version !== MESSAGE_EVENT_VERSION ||
+    !EVENT_KINDS.has(envelope.kind)
+  ) {
     return {
       ...common,
       kind: 'message',
       messageId: transportEventId,
-      text: String(plaintext ?? ''),
+      text: envelope
+        ? 'Неподдерживаемый формат сообщения'
+        : String(plaintext ?? '') || 'Пустое сообщение',
       replyToId: null,
-      legacy: true,
+      legacy: !envelope,
     };
   }
 
@@ -204,9 +205,9 @@ export function parseMessageEvent(plaintext, transport = {}) {
       ...common,
       kind: 'message',
       messageId: envelope.message_id || common.eventId,
-      text: envelope.attachment && !attachment && !text
-        ? '[Вложение повреждено]'
-        : text,
+      text: text || (attachment ? '' : (
+        envelope.attachment ? '[Вложение повреждено]' : 'Пустое сообщение'
+      )),
       replyToId: envelope.reply_to || null,
       attachment,
       forwarded: envelope.forwarded === true,
@@ -230,7 +231,7 @@ export function parseMessageEvent(plaintext, transport = {}) {
         ...common,
         kind: 'message',
         messageId: common.eventId,
-        text: '',
+        text: 'Повреждённая запись звонка',
         replyToId: null,
         legacy: false,
       };
