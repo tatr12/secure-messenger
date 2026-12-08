@@ -98,15 +98,11 @@ class UserRepository:
         await self.db.flush()
         new_user.active_e2ee_key_id = active_key.id
         await self.db.commit()
-        await self.db.refresh(new_user)
         return new_user
 
-    async def verify_user(self, username: str) -> UserTable:
-        db_user = await self.get_by_username(username)
-        if db_user:
-            db_user.is_verified = True
-            await self.db.commit()
-        return db_user
+    async def verify_user(self, user: UserTable) -> None:
+        user.is_verified = True
+        await self.db.commit()
 
     async def update_key_envelope(
         self,

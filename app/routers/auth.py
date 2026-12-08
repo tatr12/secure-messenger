@@ -2,9 +2,12 @@ import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
+from aiosmtplib.errors import SMTPException
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
+from redis.exceptions import RedisError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -148,48 +151,65 @@ async def register(
         window_seconds=settings.AUTH_REGISTER_RATE_WINDOW_SECONDS,
     )
     repo = UserRepository(db)
-    if await repo.get_by_username(data.username):
-        return JSONResponse(
-            status_code=400, content={"detail": "Username already taken"}
-        )
-
-    # Check if email is already registered
-    existing_user = await repo.get_by_email(data.email)
-    if existing_user:
-        return JSONResponse(
-            status_code=400, content={"detail": "Email already registered"}
-        )
-
+    status_code = 201
     try:
-        # Create user (not verified yet)
-        await repo.create_user(data)
+        user = await repo.get_by_username(data.username)
+        if user is not None:
+            # Retry a pending registration without changing its password or E2EE keys.
+            if (
+                user.is_verified
+                or not user.is_active
+                or user.email != data.email
+                or not verify_password(data.password, user.password_hash)
+            ):
+                return JSONResponse(
+                    status_code=400, content={"detail": "Username already taken"}
+                )
+            status_code = 200
+        elif await repo.get_by_email(data.email):
+            return JSONResponse(
+                status_code=400, content={"detail": "Email already registered"}
+            )
+        else:
+            user = await repo.create_user(data)
+    except IntegrityError as error:
+        await db.rollback()
+        if getattr(error.orig, "sqlstate", None) == "23505":
+            return JSONResponse(
+                status_code=400, content={"detail": "Username or email already taken"}
+            )
+        logger.error("Registration integrity check failed")
+        return JSONResponse(status_code=500, content={"detail": "Registration failed"})
+    except SQLAlchemyError as error:
+        logger.error("Registration database operation failed: %s", type(error).__name__)
+        return JSONResponse(status_code=500, content={"detail": "Registration failed"})
 
-        # Generate and store verification token
-        token = await generate_verification_token()
-        await store_verification_token(token, data.username, data.email)
-
-        # Send verification email
-        try:
-            await send_verification_email(data.email, token)
-        except Exception:
-            logger.warning("Verification email delivery failed", exc_info=True)
-            # Continue anyway - token is stored in Redis and user can verify manually
-
+    token = generate_verification_token()
+    try:
+        await store_verification_token(token, user.username, user.email, user.id)
+        await send_verification_email(user.email, token)
+    except (RedisError, SMTPException, OSError) as error:
+        logger.warning("Verification email unavailable: %s", type(error).__name__)
         return JSONResponse(
-            status_code=201,
+            status_code=503,
             content={
-                "status": "success",
-                "message": "Registration successful. Check your email for verification link.",
+                "detail": "Verification email unavailable. Retry with the same registration details."
             },
         )
-    except Exception:
-        logger.exception("Registration failed")
-        return JSONResponse(status_code=500, content={"detail": "Registration failed"})
+
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "status": "success",
+            "message": "Check your email for the verification link.",
+        },
+    )
 
 
 @router.get("/verify")
 async def verify_email(
     request: Request,
+    response: Response,
     token: str = Query(..., description="Verification token"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -199,25 +219,51 @@ async def verify_email(
         limit=settings.AUTH_VERIFY_RATE_LIMIT,
         window_seconds=settings.AUTH_VERIFY_RATE_WINDOW_SECONDS,
     )
-    # Verify token
-    user_data = await verify_token(token)
+    no_store = {"Cache-Control": "no-store"}
+    response.headers.update(no_store)
+    try:
+        user_data = await verify_token(token)
+    except RedisError:
+        raise HTTPException(
+            status_code=503,
+            detail="Verification service is temporarily unavailable",
+            headers=no_store,
+        ) from None
     if not user_data:
         return JSONResponse(
-            status_code=400, content={"error": "Invalid or expired verification token"}
+            status_code=400,
+            content={"error": "Invalid or expired verification token"},
+            headers=no_store,
         )
 
-    # Mark user as verified
     try:
         repo = UserRepository(db)
         user = await repo.get_by_username(user_data["username"])
-        if not user:
-            return JSONResponse(status_code=404, content={"error": "User not found"})
-
-        await repo.verify_user(user.username)
+        if (
+            user is None
+            or not user.is_active
+            or user.email != user_data["email"]
+            or ("user_id" in user_data and user_data["user_id"] != user.id)
+        ):
+            return JSONResponse(
+                status_code=400,
+                content={"error": "Invalid or expired verification token"},
+                headers=no_store,
+            )
+        if not user.is_verified:
+            await repo.verify_user(user)
         return {"status": "success", "message": "Email verified successfully"}
-    except Exception:
-        logger.exception("Email verification failed")
-        return JSONResponse(status_code=500, content={"error": "Verification failed"})
+    except SQLAlchemyError as error:
+        logger.error(
+            "Email verification database operation failed: %s", type(error).__name__
+        )
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": "Verification is temporarily unavailable. Retry the same link."
+            },
+            headers=no_store,
+        )
 
 
 @router.post("/login")

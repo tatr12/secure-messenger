@@ -114,7 +114,7 @@ class ConnectionManager:
             logger.debug("No active WebSocket connection for message recipient")
 
 
-async def generate_verification_token() -> str:
+def generate_verification_token() -> str:
     """Generate a secure random verification token."""
     return secrets.token_urlsafe(32)
 
@@ -145,25 +145,27 @@ async def send_verification_email(to_email: str, token: str):
     sender = aiosmtplib.SMTP(
         hostname=settings.SMTP_HOST,
         port=settings.SMTP_PORT,
+        timeout=10,
     )
-    await sender.connect()
-    await sender.send_message(msg)
-    await sender.close()
+    try:
+        await sender.connect()
+        await sender.send_message(msg)
+    finally:
+        sender.close()
 
 
-async def store_verification_token(token: str, username: str, email: str):
+async def store_verification_token(token: str, username: str, email: str, user_id: int):
     """Store verification token in Redis with 15 minute TTL."""
-    data = json.dumps({"username": username, "email": email})
+    data = json.dumps({"username": username, "email": email, "user_id": user_id})
     # Используем наш прямой redis_client вместо фантомного redis_mgr.client
     await redis_client.set(f"verify:{token}", data, ex=900)  # 15 min TTL
 
 
 async def verify_token(token: str) -> dict | None:
-    """Verify token and return user data if valid."""
+    """Return user data while the token is valid, including on retries."""
     data = await redis_client.get(f"verify:{token}")
     if not data:
         return None
-    await redis_client.delete(f"verify:{token}")
     return json.loads(data)
 
 
