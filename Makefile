@@ -3,7 +3,8 @@ RUFF=.venv/bin/ruff
 BLACK=.venv/bin/black
 PYTEST=PYTHONPATH=. .venv/bin/pytest
 
-COMPOSE=docker compose \
+DEV_COMPOSE=docker compose -f docker-compose.yml
+PROD_COMPOSE=docker compose \
 	--env-file .env \
 	-f infra/compose/docker-compose.prod.yml \
 	-f infra/compose/docker-compose.monitoring.yml
@@ -18,36 +19,36 @@ start:
 	./infra/scripts/start-dev.sh
 
 stop:
-	$(COMPOSE) down
+	$(DEV_COMPOSE) stop
 
 restart:
 	$(MAKE) stop
 	$(MAKE) start
 
 status:
-	$(COMPOSE) ps
+	$(DEV_COMPOSE) ps
 
 logs:
-	$(COMPOSE) logs -f
+	$(DEV_COMPOSE) logs -f
 
 backend-logs:
-	$(COMPOSE) logs -f backend
+	$(DEV_COMPOSE) logs -f backend
 
 postgres-logs:
-	$(COMPOSE) logs -f postgres
+	$(DEV_COMPOSE) logs -f postgres
 
 nginx-logs:
-	$(COMPOSE) logs -f nginx
+	$(PROD_COMPOSE) logs -f nginx
 
 # ==========================
 # Monitoring
 # ==========================
 
 health:
-	curl -k https://localhost/health/ready
+	curl -fsS http://127.0.0.1:8000/health/ready
 
 metrics:
-	$(COMPOSE) exec -T backend python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/metrics').read().decode())" | head -30
+	curl -fsS http://127.0.0.1:8000/metrics | head -30
 
 grafana:
 	open http://localhost:3000
