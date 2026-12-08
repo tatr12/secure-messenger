@@ -3,7 +3,6 @@ import {
   arrayBufferToBase64,
   decryptMessagePacket,
   fetchActivePublicE2EEKey,
-  fetchKeyEnvelope,
   fetchKeyEnvelopes,
   fetchPublicE2EEKey,
   generateE2EEKeyMaterial,
@@ -291,13 +290,6 @@ export function useMessenger() {
   function clearInMemoryKeys() {
     myKeysRef.current.privateKeys?.clear();
     myKeysRef.current = createEmptyE2EEKeyState();
-  }
-
-  function setUnlockedActiveKey({ keyId, publicKey, privateKey }) {
-    setUnlockedKeyring({
-      activeKey: { keyId, publicKey, privateKey },
-      privateKeys: new Map([[keyId, privateKey]]),
-    });
   }
 
   function setUnlockedKeyring({ activeKey, privateKeys }) {
