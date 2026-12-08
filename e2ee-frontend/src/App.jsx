@@ -15,7 +15,7 @@ async function verifyEmailToken(token) {
           ok: response.ok,
           data: await response.json(),
         })
-      )
+      ).finally(() => verificationRequests.delete(token))
     );
   }
 
@@ -39,6 +39,7 @@ export default function App() {
   // Handle verify token from frontend URL /verify?token=...
   useEffect(() => {
     if (!verificationToken) return;
+    let active = true;
 
     const verifyEmail = async () => {
       setVerificationLoading(true);
@@ -46,6 +47,7 @@ export default function App() {
 
       try {
         const { ok, data } = await verifyEmailToken(verificationToken);
+        if (!active) return;
 
         if (!ok) {
           setVerificationStatus(null);
@@ -59,16 +61,18 @@ export default function App() {
         setVerificationStatus(data.message || 'Email успешно подтвержден.');
         window.history.replaceState(null, '', '/');
       } catch {
+        if (!active) return;
         setVerificationStatus(null);
         setVerificationError(
           'Не удалось связаться с сервером при подтверждении.'
         );
       } finally {
-        setVerificationLoading(false);
+        if (active) setVerificationLoading(false);
       }
     };
 
     verifyEmail();
+    return () => { active = false; };
   }, [verificationToken]);
 
   const sendActiveChatReadReceipt = useEffectEvent((username) => {

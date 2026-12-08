@@ -2041,7 +2041,6 @@ export function useMessenger() {
         const {
           publicKey: publicKeyJwk,
           keyEnvelope,
-          privateKey: sessionPrivateKey,
         } = await generateE2EEKeyMaterial(password);
 
         const resp = await fetch(`/register`, {
@@ -2064,94 +2063,11 @@ export function useMessenger() {
           return;
         }
 
-        showNotification("Регистрация успешна! Входим...", "success");
-
-        const loginResp = await fetch(`/login`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            username: username,
-            password: password,
-          }),
-        });
-
-        let autoLoginSucceeded = false;
-
-        if (loginResp.ok) {
-          const loginData = await loginResp.json();
-          const loggedUser = loginData.user;
-          try {
-            const userData = await fetchKeyEnvelope(loginData.access_token);
-            const [generatedFingerprint, storedFingerprint] = await Promise.all([
-              getPublicKeyFingerprint(publicKeyJwk),
-              getPublicKeyFingerprint(userData.public_key),
-            ]);
-            if (generatedFingerprint !== storedFingerprint) {
-              throw new Error('Публичный E2EE-ключ регистрации не совпадает с ключом аккаунта');
-            }
-            setUnlockedActiveKey({
-              keyId: userData.key_id,
-              publicKey: userData.public_key,
-              privateKey: sessionPrivateKey,
-            });
-          } catch (keyError) {
-            clearInMemoryKeys();
-            console.error('[Registration] Не удалось подтвердить ключи нового аккаунта', keyError);
-            showNotification(
-              'Аккаунт создан, но ключи не удалось безопасно подтвердить. Выполните вход заново.',
-              'error',
-            );
-            try {
-              await revokeSession(loginData.access_token);
-            } catch (revokeError) {
-              console.warn('[AUTH] Не удалось отозвать незавершённую сессию', revokeError);
-            }
-            setIsRegMode(false);
-            setPassword('');
-            setConfirmPassword('');
-            return;
-          }
-          const sessionGeneration = beginSession();
-
-          setUserId(loggedUser.id);
-          sessionTokenRef.current = loginData.access_token;
-          setUsername(loggedUser.username);
-          setDisplayName(loggedUser.display_name || loggedUser.username);
-          setEmail(loggedUser.email || '');
-          setBio(loggedUser.bio || DEFAULT_BIO);
-          setAvatarUrl(loggedUser.avatar_url || '');
-          rememberUserProfiles([loggedUser]);
-          setIsLoggedIn(true);
-
-          scheduleSessionRefresh(
-            loggedUser.username,
-            sessionGeneration,
-            loginData.expires_in,
-          );
-
-          initWebSocket(
-            loggedUser.username,
-            loginData.access_token,
-            sessionGeneration
-          );
-
-          showNotification("Добро пожаловать!", "success");
-          autoLoginSucceeded = true;
-        } else {
-          showNotification(
-            "Аккаунт создан. Выполните вход.",
-            "success"
-          );
-        }
-
+        showNotification(
+          "Письмо отправлено. Подтвердите email по ссылке и войдите в аккаунт.",
+          "success",
+        );
         setIsRegMode(false);
-        if (!autoLoginSucceeded) {
-          clearInMemoryKeys();
-          setUsername('');
-          setDisplayName('');
-          setEmail('');
-        }
         setPassword('');
         setConfirmPassword('');
       } catch (err) {
