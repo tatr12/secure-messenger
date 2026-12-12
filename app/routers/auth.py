@@ -1,24 +1,34 @@
 import logging
 from datetime import UTC, datetime
+from uuid import UUID
 
+from aiosmtplib.errors import SMTPException
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
+from redis.exceptions import RedisError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db, redis_mgr
 from app.dependencies import AuthContext, get_current_auth, get_current_user, security
 from app.jwt import access_token_expires_in, create_access_token, decode_access_token
+from app.ice_servers import build_ice_servers
 from app.key_envelopes import deserialize_key_envelope, is_key_envelope_v2
 from app.message_protocol import serialize_message
+from app.rate_limits import enforce_auth_rate_limit
 from app.repositories import MessageRepository, SessionRepository, UserRepository
 from app.schemas import (
+    E2EEKeyRotationResponseSchema,
     KeyEnvelopeResponseSchema,
+    PublicE2EEKeySchema,
     PublicUserSchema,
     RegisterSchema,
+    RotateE2EEKeySchema,
     SessionResponseSchema,
     UpdateKeyEnvelopeSchema,
+    UpdateAvatarSchema,
     UpdateProfileSchema,
 )
 from app.security import verify_password
@@ -91,74 +101,168 @@ def _invalid_session_response(detail: str) -> JSONResponse:
     return response
 
 
+def _public_e2ee_key_payload(key) -> dict:
+    """Serialize only metadata that another VØIDEN client may need."""
+    return {
+        "key_id": key.id,
+        "public_key": key.public_key,
+        "fingerprint": key.fingerprint,
+        "status": key.status,
+        "created_at": key.created_at,
+        "retired_at": key.retired_at,
+        "revoked_at": key.revoked_at,
+    }
+
+
+def _key_envelope_payload(
+    *,
+    key_id: str | None,
+    status: str | None,
+    public_key: dict,
+    encrypted_private_key: str,
+    private_key_iv: str,
+) -> dict:
+    key_envelope = deserialize_key_envelope(
+        encrypted_private_key,
+        private_key_iv,
+    )
+    payload = {
+        "key_id": key_id,
+        "status": status,
+        "public_key": public_key,
+        "key_envelope": key_envelope,
+    }
+    if key_envelope.version == 1:
+        payload["encrypted_private_key"] = key_envelope.ciphertext
+        payload["private_key_iv"] = key_envelope.iv
+    return payload
+
+
 @router.post("/register")
-async def register(data: RegisterSchema, db: AsyncSession = Depends(get_db)):
+async def register(
+    data: RegisterSchema,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    await enforce_auth_rate_limit(
+        request,
+        "register",
+        limit=settings.AUTH_REGISTER_RATE_LIMIT,
+        window_seconds=settings.AUTH_REGISTER_RATE_WINDOW_SECONDS,
+    )
     repo = UserRepository(db)
-    if await repo.get_by_username(data.username):
-        return JSONResponse(
-            status_code=400, content={"detail": "Username already taken"}
-        )
-
-    # Check if email is already registered
-    existing_user = await repo.get_by_email(data.email)
-    if existing_user:
-        return JSONResponse(
-            status_code=400, content={"detail": "Email already registered"}
-        )
-
+    status_code = 201
     try:
-        # Create user (not verified yet)
-        await repo.create_user(data)
+        user = await repo.get_by_username(data.username)
+        if user is not None:
+            # Retry a pending registration without changing its password or E2EE keys.
+            if (
+                user.is_verified
+                or not user.is_active
+                or user.email != data.email
+                or not verify_password(data.password, user.password_hash)
+            ):
+                return JSONResponse(
+                    status_code=400, content={"detail": "Username already taken"}
+                )
+            status_code = 200
+        elif await repo.get_by_email(data.email):
+            return JSONResponse(
+                status_code=400, content={"detail": "Email already registered"}
+            )
+        else:
+            user = await repo.create_user(data)
+    except IntegrityError as error:
+        await db.rollback()
+        if getattr(error.orig, "sqlstate", None) == "23505":
+            return JSONResponse(
+                status_code=400, content={"detail": "Username or email already taken"}
+            )
+        logger.error("Registration integrity check failed")
+        return JSONResponse(status_code=500, content={"detail": "Registration failed"})
+    except SQLAlchemyError as error:
+        logger.error("Registration database operation failed: %s", type(error).__name__)
+        return JSONResponse(status_code=500, content={"detail": "Registration failed"})
 
-        # Generate and store verification token
-        token = await generate_verification_token()
-        await store_verification_token(token, data.username, data.email)
-
-        # Send verification email
-        try:
-            await send_verification_email(data.email, token)
-        except Exception as e:
-            print(f"[WARN] Failed to send verification email to {data.email}: {str(e)}")
-            # Continue anyway - token is stored in Redis and user can verify manually
-
+    token = generate_verification_token()
+    try:
+        await store_verification_token(token, user.username, user.email, user.id)
+        await send_verification_email(user.email, token)
+    except (RedisError, SMTPException, OSError) as error:
+        logger.warning("Verification email unavailable: %s", type(error).__name__)
         return JSONResponse(
-            status_code=201,
+            status_code=503,
             content={
-                "status": "success",
-                "message": "Registration successful. Check your email for verification link.",
+                "detail": "Verification email unavailable. Retry with the same registration details."
             },
         )
-    except Exception as e:
-        print(f"[ERROR] Registration failed for {data.username}: {str(e)}")
-        return JSONResponse(
-            status_code=500, content={"detail": f"Registration failed: {str(e)}"}
-        )
+
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "status": "success",
+            "message": "Check your email for the verification link.",
+        },
+    )
 
 
 @router.get("/verify")
 async def verify_email(
+    request: Request,
+    response: Response,
     token: str = Query(..., description="Verification token"),
     db: AsyncSession = Depends(get_db),
 ):
-    # Verify token
-    user_data = await verify_token(token)
+    await enforce_auth_rate_limit(
+        request,
+        "verify",
+        limit=settings.AUTH_VERIFY_RATE_LIMIT,
+        window_seconds=settings.AUTH_VERIFY_RATE_WINDOW_SECONDS,
+    )
+    no_store = {"Cache-Control": "no-store"}
+    response.headers.update(no_store)
+    try:
+        user_data = await verify_token(token)
+    except RedisError:
+        raise HTTPException(
+            status_code=503,
+            detail="Verification service is temporarily unavailable",
+            headers=no_store,
+        ) from None
     if not user_data:
         return JSONResponse(
-            status_code=400, content={"error": "Invalid or expired verification token"}
+            status_code=400,
+            content={"error": "Invalid or expired verification token"},
+            headers=no_store,
         )
 
-    # Mark user as verified
     try:
         repo = UserRepository(db)
         user = await repo.get_by_username(user_data["username"])
-        if not user:
-            return JSONResponse(status_code=404, content={"error": "User not found"})
-
-        await repo.verify_user(user.username)
+        if (
+            user is None
+            or not user.is_active
+            or user.email != user_data["email"]
+            or ("user_id" in user_data and user_data["user_id"] != user.id)
+        ):
+            return JSONResponse(
+                status_code=400,
+                content={"error": "Invalid or expired verification token"},
+                headers=no_store,
+            )
+        if not user.is_verified:
+            await repo.verify_user(user)
         return {"status": "success", "message": "Email verified successfully"}
-    except Exception as e:
+    except SQLAlchemyError as error:
+        logger.error(
+            "Email verification database operation failed: %s", type(error).__name__
+        )
         return JSONResponse(
-            status_code=500, content={"error": f"Verification failed: {str(e)}"}
+            status_code=503,
+            content={
+                "error": "Verification is temporarily unavailable. Retry the same link."
+            },
+            headers=no_store,
         )
 
 
@@ -169,6 +273,12 @@ async def login(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
+    await enforce_auth_rate_limit(
+        request,
+        "login",
+        limit=settings.AUTH_LOGIN_RATE_LIMIT,
+        window_seconds=settings.AUTH_LOGIN_RATE_WINDOW_SECONDS,
+    )
     username = data.get("username")
     password = data.get("password")
 
@@ -224,6 +334,12 @@ async def refresh_session(
     db: AsyncSession = Depends(get_db),
 ):
     response.headers["Cache-Control"] = "no-store"
+    await enforce_auth_rate_limit(
+        request,
+        "refresh",
+        limit=settings.AUTH_REFRESH_RATE_LIMIT,
+        window_seconds=settings.AUTH_REFRESH_RATE_WINDOW_SECONDS,
+    )
     refresh_token = request.cookies.get(settings.SESSION_COOKIE_NAME)
     if not refresh_token:
         return _invalid_session_response("Refresh session required")
@@ -333,6 +449,24 @@ async def revoke_session(
     response.status_code = 204
 
 
+@router.post("/sessions/revoke-others")
+async def revoke_other_sessions(
+    current_auth: AuthContext = Depends(get_current_auth),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_auth.session is None:
+        raise HTTPException(status_code=401, detail="Active session required")
+
+    revoked_session_ids = await SessionRepository(db).revoke_other_active_sessions(
+        current_auth.user.id,
+        current_auth.session.id,
+    )
+    for session_id in revoked_session_ids:
+        await _publish_session_revocation(session_id)
+
+    return {"revoked_session_ids": revoked_session_ids}
+
+
 @router.get(
     "/me/key-envelope",
     response_model=KeyEnvelopeResponseSchema,
@@ -343,18 +477,88 @@ async def get_key_envelope(
     current_user=Depends(get_current_user),
 ):
     response.headers["Cache-Control"] = "no-store"
-    key_envelope = deserialize_key_envelope(
-        current_user.encrypted_private_key,
-        current_user.private_key_iv,
+    return _key_envelope_payload(
+        key_id=getattr(current_user, "active_e2ee_key_id", None),
+        status="active",
+        public_key=current_user.public_key,
+        encrypted_private_key=current_user.encrypted_private_key,
+        private_key_iv=current_user.private_key_iv,
     )
-    payload = {
-        "public_key": current_user.public_key,
-        "key_envelope": key_envelope,
-    }
-    if key_envelope.version == 1:
-        payload["encrypted_private_key"] = key_envelope.ciphertext
-        payload["private_key_iv"] = key_envelope.iv
-    return payload
+
+
+@router.get("/me/call-ice")
+async def get_call_ice_servers(
+    response: Response,
+    current_user=Depends(get_current_user),
+):
+    """Return public STUN and short-lived TURN credentials for one session."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        ice_servers = build_ice_servers(
+            username=current_user.username,
+            stun_urls=settings.WEBRTC_STUN_URLS,
+            turn_urls=settings.WEBRTC_TURN_URLS,
+            turn_shared_secret=settings.TURN_SHARED_SECRET,
+            turn_credential_ttl_seconds=settings.TURN_CREDENTIAL_TTL_SECONDS,
+        )
+    except ValueError as error:
+        logger.error("Invalid WebRTC ICE configuration: %s", error)
+        raise HTTPException(
+            status_code=503,
+            detail="WebRTC relay configuration is unavailable",
+        ) from error
+    return {"ice_servers": ice_servers}
+
+
+@router.get(
+    "/me/e2ee-keys/{key_id}/key-envelope",
+    response_model=KeyEnvelopeResponseSchema,
+    response_model_exclude_none=True,
+)
+async def get_owned_key_envelope(
+    key_id: UUID,
+    response: Response,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return an encrypted historical envelope to its owner only."""
+    response.headers["Cache-Control"] = "no-store"
+    key = await UserRepository(db).get_e2ee_key_by_id(current_user, str(key_id))
+    if key is None:
+        raise HTTPException(status_code=404, detail="E2EE key not found")
+
+    return _key_envelope_payload(
+        key_id=key.id,
+        status=key.status,
+        public_key=key.public_key,
+        encrypted_private_key=key.encrypted_private_key,
+        private_key_iv=key.private_key_iv,
+    )
+
+
+@router.get(
+    "/me/e2ee-keys/key-envelopes",
+    response_model=list[KeyEnvelopeResponseSchema],
+    response_model_exclude_none=True,
+)
+async def list_owned_key_envelopes(
+    response: Response,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List encrypted active and historical envelopes for the current owner."""
+    response.headers["Cache-Control"] = "no-store"
+    keys = await UserRepository(db).list_e2ee_keys(current_user)
+    return [
+        _key_envelope_payload(
+            key_id=key.id,
+            status=key.status,
+            public_key=key.public_key,
+            encrypted_private_key=key.encrypted_private_key,
+            private_key_iv=key.private_key_iv,
+        )
+        for key in keys
+    ]
 
 
 @router.put("/me/key-envelope")
@@ -375,6 +579,85 @@ async def update_key_envelope(
     repo = UserRepository(db)
     await repo.update_key_envelope(current_user, data.key_envelope)
     return {"status": "migrated", "version": 2}
+
+
+@router.post(
+    "/me/e2ee-keys/rotate",
+    response_model=E2EEKeyRotationResponseSchema,
+)
+async def rotate_e2ee_key(
+    data: RotateE2EEKeySchema,
+    response: Response,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Install a new client-generated identity key and retain the old one for history."""
+    response.headers["Cache-Control"] = "no-store"
+    if not verify_password(data.password, current_user.password_hash):
+        raise HTTPException(status_code=403, detail="Invalid credentials")
+
+    try:
+        active_key, retired_key = await UserRepository(db).rotate_e2ee_key(
+            current_user,
+            data.public_key,
+            data.key_envelope,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+    return {
+        "active_key": _public_e2ee_key_payload(active_key),
+        "retired_key_id": retired_key.id,
+    }
+
+
+@router.get(
+    "/user/{username}/e2ee-keys/active",
+    response_model=PublicE2EEKeySchema,
+)
+async def get_active_e2ee_key(
+    username: str,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    """Return a contact's current public identity key, never its envelope."""
+    response.headers["Cache-Control"] = "no-store"
+    repo = UserRepository(db)
+    db_user = await repo.get_by_username(username)
+    if db_user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    active_key = await repo.get_active_e2ee_key(db_user)
+    if active_key is None:
+        raise HTTPException(status_code=404, detail="Active E2EE key not found")
+
+    return _public_e2ee_key_payload(active_key)
+
+
+@router.get(
+    "/user/{username}/e2ee-keys/{key_id}",
+    response_model=PublicE2EEKeySchema,
+)
+async def get_e2ee_key(
+    username: str,
+    key_id: UUID,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    """Return a public historical key only when it belongs to the contact."""
+    response.headers["Cache-Control"] = "no-store"
+    repo = UserRepository(db)
+    db_user = await repo.get_by_username(username)
+    if db_user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    key = await repo.get_e2ee_key_by_id(db_user, str(key_id))
+    if key is None:
+        raise HTTPException(status_code=404, detail="E2EE key not found")
+
+    return _public_e2ee_key_payload(key)
 
 
 @router.get("/user/{username}", response_model=PublicUserSchema)
@@ -412,6 +695,7 @@ async def search_users(
                 "username": u.username,
                 "display_name": u.display_name,
                 "bio": u.bio,
+                "avatar_url": u.avatar_url,
                 "is_online": await redis_mgr.check_online(u.username),
             }
         )
@@ -441,13 +725,46 @@ async def update_profile(
     }
 
 
+@router.post("/user/avatar")
+async def update_avatar(
+    data: UpdateAvatarSchema,
+    response: Response,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Persist a validated, size-limited public avatar data URL."""
+    updated_user = await UserRepository(db).update_user_avatar(
+        current_user.username,
+        data.avatar_data_url,
+    )
+    if not updated_user:
+        raise HTTPException(status_code=404, detail="User not found")
+    response.headers["Cache-Control"] = "no-store"
+    return {"avatar_url": updated_user.avatar_url}
+
+
+@router.delete("/user/avatar", status_code=204)
+async def delete_avatar(
+    response: Response,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    updated_user = await UserRepository(db).update_user_avatar(
+        current_user.username,
+        None,
+    )
+    if not updated_user:
+        raise HTTPException(status_code=404, detail="User not found")
+    response.headers["Cache-Control"] = "no-store"
+
+
 @router.get("/history")
 async def get_history(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     repo = MessageRepository(db)
-    messages = await repo.get_history(current_user.username)
+    messages = await repo.get_history(current_user.username, current_user.id)
     return [serialize_message(message) for message in messages]
 
 
@@ -462,6 +779,7 @@ async def get_history_page(
     repo = MessageRepository(db)
     messages = await repo.get_history_page(
         current_user.username,
+        current_user.id,
         before_id=before_id,
         limit=limit + 1,
         unread_only=unread_only,
@@ -473,8 +791,14 @@ async def get_history_page(
     return {
         "messages": [serialize_message(message) for message in messages],
         "next_before_id": messages[0].id if has_more and messages else None,
-        "unread_counts": await repo.get_unread_counts(current_user.username),
-        "chat_partners": await repo.get_chat_partners(current_user.username),
+        "unread_counts": await repo.get_unread_counts(
+            current_user.username,
+            current_user.id,
+        ),
+        "chat_partners": await repo.get_chat_partners(
+            current_user.username,
+            current_user.id,
+        ),
     }
 
 

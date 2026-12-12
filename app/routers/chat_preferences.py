@@ -18,6 +18,7 @@ def serialize_chat_preference(preference, partner_username: str) -> dict:
         "is_pinned": preference.is_pinned,
         "is_muted": preference.is_muted,
         "is_archived": preference.is_archived,
+        "cleared_at": getattr(preference, "cleared_at", None),
         "updated_at": preference.updated_at,
     }
 

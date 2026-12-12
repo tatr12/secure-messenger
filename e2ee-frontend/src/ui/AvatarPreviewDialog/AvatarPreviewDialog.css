@@ -1,0 +1,59 @@
+.avatar-preview__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2400;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(15, 16, 19, 0.68);
+  backdrop-filter: blur(12px);
+}
+
+.avatar-preview {
+  position: relative;
+  width: min(520px, 100%);
+  max-height: calc(100vh - 48px);
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  padding: 18px 18px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 24px;
+  background: #191a1e;
+  box-shadow: 0 26px 80px rgba(0, 0, 0, 0.45);
+  color: #f7f7f8;
+}
+
+.avatar-preview img {
+  width: 100%;
+  max-height: min(68vh, 520px);
+  border-radius: 16px;
+  object-fit: contain;
+  background: #101115;
+}
+
+.avatar-preview strong {
+  margin-top: 5px;
+  font-size: 15px;
+}
+
+.avatar-preview span {
+  color: #9899a1;
+  font-size: 13px;
+}
+
+.avatar-preview__close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(29, 30, 35, 0.84);
+  color: #e6e6e9;
+  cursor: pointer;
+}

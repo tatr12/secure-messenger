@@ -22,3 +22,9 @@ packages
 
 .DS_Store
 *.log
+backups/
+*.sql
+*.dump
+*.bundle
+*.bak*
+reset_bob_password.py

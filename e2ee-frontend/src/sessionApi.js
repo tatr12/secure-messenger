@@ -44,3 +44,61 @@ export async function revokeSession(
     keepalive: true,
   });
 }
+
+function activeSessionHeaders(accessToken) {
+  if (!accessToken) {
+    throw new SessionApiError('Active session token required', 401);
+  }
+  return { Authorization: `Bearer ${accessToken}` };
+}
+
+export async function listActiveSessions(
+  accessToken,
+  fetchImpl = globalThis.fetch,
+) {
+  const response = await fetchImpl('/sessions', {
+    headers: activeSessionHeaders(accessToken),
+    cache: 'no-store',
+  });
+
+  if (!response.ok) {
+    throw new SessionApiError('Не удалось загрузить активные сессии', response.status);
+  }
+  return response.json();
+}
+
+export async function revokeDeviceSession(
+  accessToken,
+  sessionId,
+  fetchImpl = globalThis.fetch,
+) {
+  const response = await fetchImpl(`/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    headers: activeSessionHeaders(accessToken),
+    cache: 'no-store',
+  });
+
+  if (!response.ok) {
+    throw new SessionApiError('Не удалось завершить сессию', response.status);
+  }
+}
+
+export async function revokeOtherSessions(
+  accessToken,
+  fetchImpl = globalThis.fetch,
+) {
+  const response = await fetchImpl('/sessions/revoke-others', {
+    method: 'POST',
+    headers: activeSessionHeaders(accessToken),
+    cache: 'no-store',
+  });
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new SessionApiError(
+      data.detail || 'Не удалось завершить другие сессии',
+      response.status,
+    );
+  }
+  return data.revoked_session_ids || [];
+}

@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   buildUnreadMessageCounts,
+  createCallEnvelope,
   createDeleteEnvelope,
   createEditEnvelope,
   createMessageEnvelope,
@@ -34,6 +35,20 @@ function parse(envelope, overrides = {}) {
   );
 }
 
+function attachmentMetadata() {
+  return {
+    protocol: 'voiden.attachment',
+    version: 1,
+    id: '12345678-1234-4234-9234-123456789abc',
+    cipher: 'AES-GCM',
+    key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+    iv: 'AAAAAAAAAAAAAAAA',
+    name: 'report.pdf',
+    type: 'application/pdf',
+    size: 128,
+  };
+}
+
 test('legacy plaintext remains a normal readable message', () => {
   const event = parseMessageEvent('Старое сообщение', transport());
 
@@ -41,6 +56,20 @@ test('legacy plaintext remains a normal readable message', () => {
   assert.equal(event.messageId, 'event-1');
   assert.equal(event.text, 'Старое сообщение');
   assert.equal(event.legacy, true);
+});
+
+test('unsupported message envelopes do not render protocol JSON in previews', () => {
+  const event = parseMessageEvent(JSON.stringify({
+    protocol: 'voiden.message-event',
+    version: 999,
+    kind: 'message',
+    text: 'unknown format',
+  }), transport());
+  const [message] = materializeMessageEvents([event], 'bob');
+
+  assert.equal(message.text, 'Неподдерживаемый формат сообщения');
+  assert.equal(event.legacy, false);
+  assert.equal(parseMessageEvent('{"name":"legacy"}', transport()).text, '{"name":"legacy"}');
 });
 
 test('reply metadata is inside the versioned encrypted envelope', () => {
@@ -57,6 +86,98 @@ test('reply metadata is inside the versioned encrypted envelope', () => {
   assert.equal(event.replyToId, 'message-1');
   assert.equal(event.text, 'Ответ');
   assert.equal(event.legacy, false);
+});
+
+test('attachment secrets and filename stay inside the message envelope', () => {
+  const event = parse(
+    createMessageEnvelope({
+      eventId: 'message-file',
+      text: 'Документ',
+      attachment: attachmentMetadata(),
+    }),
+    { clientId: 'message-file' },
+  );
+  const [message] = materializeMessageEvents([event], 'alice');
+
+  assert.equal(event.attachment.name, 'report.pdf');
+  assert.equal(event.attachment.key, attachmentMetadata().key);
+  assert.equal(message.type, 'attachment');
+  assert.equal(message.attachment.id, attachmentMetadata().id);
+});
+
+test('forwarded state is encrypted with the message and materializes locally', () => {
+  const event = parse(
+    createMessageEnvelope({
+      eventId: 'forwarded-1',
+      text: 'Пересланный текст',
+      forwarded: true,
+    }),
+    { clientId: 'forwarded-1' },
+  );
+  const [message] = materializeMessageEvents([event], 'alice');
+
+  assert.equal(event.forwarded, true);
+  assert.equal(message.forwarded, true);
+});
+
+test('call start and end records stay encrypted and preserve the duration', () => {
+  const callId = '12345678-1234-4234-8234-123456789abc';
+  const started = parse(
+    createCallEnvelope({ eventId: 'call-start', callId, phase: 'started' }),
+    { clientId: 'call-start' },
+  );
+  const ended = parse(
+    createCallEnvelope({
+      eventId: 'call-end',
+      callId,
+      phase: 'ended',
+      durationSeconds: 63,
+    }),
+    { clientId: 'call-end', serverId: 2 },
+  );
+  const [startMessage, endMessage] = materializeMessageEvents(
+    [started, ended],
+    'alice',
+  );
+
+  assert.equal(startMessage.type, 'call');
+  assert.equal(startMessage.call.callId, callId);
+  assert.equal(startMessage.text, 'Аудиозвонок начался');
+  assert.equal(endMessage.call.durationLabel, '1:03');
+  assert.equal(endMessage.text, 'Аудиозвонок завершён · 1:03');
+  assert.deepEqual(buildUnreadMessageCounts([endMessage], 'bob'), {});
+});
+
+test('call events preserve old records without a call id and reject malformed new ids', () => {
+  const legacyEvent = parse(
+    createCallEnvelope({
+      eventId: 'old-call',
+      phase: 'ended',
+      durationSeconds: 1,
+    }),
+  );
+
+  assert.equal(legacyEvent.callId, null);
+  assert.throws(() => createCallEnvelope({
+    eventId: 'bad-call',
+    callId: 'not-a-call-id',
+    phase: 'started',
+  }), /Invalid call id/);
+});
+
+test('video call records preserve their media type for the chat history', () => {
+  const event = parse(
+    createCallEnvelope({
+      eventId: 'video-call-start',
+      phase: 'started',
+      mediaType: 'video',
+    }),
+    { clientId: 'video-call-start' },
+  );
+  const [message] = materializeMessageEvents([event], 'alice');
+
+  assert.equal(message.call.mediaType, 'video');
+  assert.equal(message.text, 'Видеозвонок начался');
 });
 
 test('authorized edits and deletes materialize without exposing server metadata', () => {
@@ -189,6 +310,28 @@ test('deleted messages do not remain unread', () => {
   const messages = materializeMessageEvents([base, deletion], 'alice');
 
   assert.deepEqual(buildUnreadMessageCounts(messages, 'alice'), {});
+});
+
+test('deleting a message also removes its attachment metadata', () => {
+  const base = parse(
+    createMessageEnvelope({
+      eventId: 'message-file',
+      text: '',
+      attachment: attachmentMetadata(),
+    }),
+  );
+  const deletion = parse(
+    createDeleteEnvelope({
+      eventId: 'delete-file',
+      targetId: 'message-file',
+    }),
+    { serverId: 2, clientId: 'delete-file' },
+  );
+
+  const [message] = materializeMessageEvents([base, deletion], 'alice');
+
+  assert.equal(message.deleted, true);
+  assert.equal(message.attachment, null);
 });
 
 test('loaded encrypted rows are compared with opaque server unread totals', () => {

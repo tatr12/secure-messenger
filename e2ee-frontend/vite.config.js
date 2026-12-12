@@ -11,6 +11,9 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
 
     server: {
+      host: '127.0.0.1',
+      port: 5174,
+      strictPort: true,
       proxy: {
         "/login": backendTarget,
         "/register": backendTarget,
@@ -18,6 +21,10 @@ export default defineConfig(({ mode }) => {
         "/user": backendTarget,
         "/history": backendTarget,
         "/chat-preferences": backendTarget,
+        "/channels": backendTarget,
+        "/contacts": backendTarget,
+        "/attachments": backendTarget,
+        "/messages": backendTarget,
         "/search": backendTarget,
         "/health": backendTarget,
         "/session": backendTarget,

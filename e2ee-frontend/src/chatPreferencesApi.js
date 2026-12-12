@@ -29,6 +29,7 @@ export function normalizeChatPreference(preference) {
     pinned: Boolean(preference.pinned ?? preference.is_pinned),
     muted: Boolean(preference.muted ?? preference.is_muted),
     archived: Boolean(preference.archived ?? preference.is_archived),
+    clearedAt: preference.clearedAt ?? preference.cleared_at ?? null,
     updatedAt: preference.updatedAt ?? preference.updated_at ?? null,
   };
 }

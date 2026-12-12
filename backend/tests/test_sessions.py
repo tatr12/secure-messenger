@@ -2,8 +2,9 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from fastapi import Response
-from jose import jwt
+import pytest
+from fastapi import HTTPException, Response
+import jwt
 from starlette.requests import Request
 
 from app.config import settings
@@ -16,6 +17,14 @@ from app.session_tokens import (
     hash_refresh_token,
     set_refresh_cookie,
 )
+
+
+@pytest.fixture(autouse=True)
+def allow_direct_auth_route_tests(monkeypatch):
+    async def allow(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(auth, "enforce_auth_rate_limit", allow)
 
 
 def make_request(cookie: str | None = None) -> Request:
@@ -370,6 +379,45 @@ def test_revoking_another_device_preserves_the_current_refresh_cookie(monkeypatc
     assert response.status_code == 204
     assert "set-cookie" not in response.headers
     assert published == ["session-2"]
+
+
+def test_revoking_other_sessions_keeps_the_calling_device_active(monkeypatch):
+    published = []
+
+    class FakeSessionRepository:
+        def __init__(self, _db):
+            pass
+
+        async def revoke_other_active_sessions(self, user_id, current_session_id):
+            assert user_id == 7
+            assert current_session_id == "session-1"
+            return ["session-2", "session-3"]
+
+    async def publish(session_id):
+        published.append(session_id)
+
+    monkeypatch.setattr(auth, "SessionRepository", FakeSessionRepository)
+    monkeypatch.setattr(auth, "_publish_session_revocation", publish)
+    current_auth = SimpleNamespace(
+        user=make_user(),
+        session=SimpleNamespace(id="session-1"),
+    )
+
+    payload = asyncio.run(
+        auth.revoke_other_sessions(current_auth=current_auth, db=object())
+    )
+
+    assert payload == {"revoked_session_ids": ["session-2", "session-3"]}
+    assert published == ["session-2", "session-3"]
+
+
+def test_revoking_other_sessions_requires_a_server_bound_session():
+    current_auth = SimpleNamespace(user=make_user(), session=None)
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(auth.revoke_other_sessions(current_auth=current_auth, db=object()))
+
+    assert error.value.status_code == 401
 
 
 class FakeWebSocket:

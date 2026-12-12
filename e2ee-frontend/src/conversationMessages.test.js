@@ -22,12 +22,40 @@ test('active conversation contains messages only for the selected partner', () =
   assert.deepEqual(conversation.map((message) => message.id), [1, 2]);
 });
 
+test('deleted messages disappear from conversations and chat previews', () => {
+  const conversation = getConversationMessages([
+    { id: 1, from: 'alice', to: 'bob', text: 'visible' },
+    { id: 2, from: 'bob', to: 'alice', text: '', deleted: true },
+  ], 'alice', 'bob');
+  const [summary] = buildChatSummaries(
+    ['bob'],
+    [
+      { id: 1, from: 'alice', to: 'bob', text: 'visible', status: 'sent' },
+      { id: 2, from: 'bob', to: 'alice', text: '', deleted: true },
+    ],
+    'alice',
+  );
+
+  assert.deepEqual(conversation.map((message) => message.id), [1]);
+  assert.equal(summary.lastMessage.id, 1);
+  assert.equal(getChatPreview(summary.lastMessage, 'alice'), 'Вы: visible');
+});
+
 test('conversation search is case-insensitive and preserves message order', () => {
   const conversation = getConversationMessages(messages, 'alice', 'bob');
   const results = searchConversationMessages(conversation, 'АЛИСА');
 
   assert.deepEqual(results.map((message) => message.id), [2]);
   assert.equal(searchConversationMessages(conversation, '  '), conversation);
+});
+
+test('conversation search includes encrypted attachment filenames', () => {
+  const results = searchConversationMessages(
+    [{ id: 1, text: '', attachment: { name: 'Отчёт.pdf' } }],
+    'отчёт',
+  );
+
+  assert.deepEqual(results.map((message) => message.id), [1]);
 });
 
 test('chat summaries sort by activity and count only unread incoming messages', () => {
@@ -68,8 +96,31 @@ test('chat preview identifies outgoing and failed messages truthfully', () => {
     'Не отправлено: Ответ',
   );
   assert.equal(
-    getChatPreview({ from: 'alice', text: '', deleted: true }, 'alice'),
-    'Сообщение удалено',
+    getChatPreview({
+      from: 'alice',
+      text: '',
+      attachment: {
+        name: 'voice-safe-id.webm',
+        type: 'audio/webm',
+      },
+    }, 'alice'),
+    'Вы: Голосовое сообщение',
+  );
+  assert.equal(
+    getChatPreview({
+      from: 'bob',
+      text: '',
+      attachment: { name: 'photo.jpg', type: 'image/jpeg' },
+    }, 'alice'),
+    'Изображение: photo.jpg',
+  );
+  assert.equal(
+    getChatPreview({
+      from: 'bob',
+      text: '',
+      attachment: { name: 'clip.mp4', type: 'video/mp4' },
+    }, 'alice'),
+    'Видео: clip.mp4',
   );
 });
 

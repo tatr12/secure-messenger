@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VØIDEN — концепции интерфейса</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eeece7;color:#232623;font:15px/1.5 system-ui,sans-serif}main{max-width:1220px;margin:auto;padding:clamp(20px,5vw,68px)}header{display:flex;align-items:end;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:24px}h1{font:500 clamp(40px,7vw,80px)/1 Georgia,serif;letter-spacing:-.06em;margin:8px 0}p{margin:8px 0}.brand{font-weight:750;letter-spacing:.18em}nav{display:flex;flex-wrap:wrap;gap:6px}button{font:inherit;cursor:pointer}nav button{background:transparent;color:inherit;border:1px solid #c8c6bf;border-radius:20px;padding:8px 13px}nav button[aria-pressed=true]{background:#252822;color:#fff;border-color:#252822}.stage{--back:#f7f4ed;--rail:#eeeae0;--surface:#fffdf8;--line:#ded8cb;--ink:#252821;--muted:#62695f;--accent:#394f40;display:grid;grid-template-columns:230px minmax(0,1fr);min-height:510px;background:var(--back);color:var(--ink);border:1px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:0 20px 60px #2222}.stage[data-style=studio]{--back:#f5f6fa;--rail:#e9ecf4;--surface:#fff;--line:#dbe0ef;--ink:#202638;--muted:#56617d;--accent:#484d83}.stage[data-style=night]{--back:#202321;--rail:#181b19;--surface:#2d332f;--line:#444d46;--ink:#f2efe7;--muted:#b7c1b6;--accent:#4b624e}.rail{background:var(--rail);border-right:1px solid var(--line);padding:26px 14px}.rail h2{margin:0 10px 24px;font-size:19px}.person{display:grid;grid-template-columns:36px 1fr;gap:9px;align-items:center;padding:11px 9px;border-radius:12px}.person.selected{background:var(--surface)}.person small,.top small,.meta{color:var(--muted);display:block}.avatar{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--accent);color:white;font-weight:650}.dialog{display:grid;grid-template-rows:auto 1fr auto;min-width:0}.top{padding:18px 22px;background:var(--surface);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}.top .actions{margin-left:auto;color:var(--muted);letter-spacing:.2em}.flow{display:flex;flex-direction:column;justify-content:center;gap:12px;padding:20px clamp(14px,4vw,36px)}.meta{text-align:center;font-size:12px}.bubble{max-width:100%;width:fit-content;padding:10px 14px;border:1px solid var(--line);border-radius:15px;background:var(--surface)}.mine{align-self:end;background:var(--accent);color:white;border-color:transparent}.voice{display:flex;align-items:center;gap:12px;width:min(270px,100%)}.play{display:grid;place-items:center;width:35px;height:35px;border-radius:50%;background:var(--accent);color:white;flex:none}.wave{display:flex;align-items:center;gap:3px;height:27px;color:var(--accent)}.wave i{width:3px;height:calc(var(--n) * 1px);border-radius:4px;background:currentColor}.wave i:nth-child(n+14){opacity:.42}.voice small{color:var(--muted);font-variant-numeric:tabular-nums}.compose{margin:0 18px 18px;padding:11px 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px;color:var(--muted);display:flex;justify-content:space-between}.note{margin-top:16px;color:#434940}@media(max-width:620px){.stage{grid-template-columns:1fr;min-height:470px}.rail{display:none}.top{padding:14px}.top .actions{letter-spacing:0}}
+</style>
+</head>
+<body><main><header><div><div class="brand">VØIDEN</div><h1>Личные разговоры</h1></div>
+<nav aria-label="Варианты оформления"><button type="button" data-choice="paper" aria-pressed="true">Бумага</button><button type="button" data-choice="studio" aria-pressed="false">Студия</button><button type="button" data-choice="night" aria-pressed="false">Сумерки</button></nav>
+</header>
+<section class="stage" data-style="paper" aria-label="Набросок экрана чата">
+<aside class="rail"><h2>Чаты</h2><div class="person selected"><span class="avatar">М</span><div><strong>Мира</strong><small>Голосовое сообщение</small></div></div><div class="person"><span class="avatar">А</span><div><strong>Алекс</strong><small>Увидимся завтра</small></div></div><div class="person"><span class="avatar">С</span><div><strong>Студия</strong><small>Правки к макету</small></div></div></aside>
+<div class="dialog"><div class="top"><span class="avatar">М</span><div><strong>Мира</strong><small>Личный чат</small></div><span class="actions" aria-hidden="true">⌕　⋯</span></div>
+<div class="flow"><time class="meta">Сегодня</time><div class="bubble">Скину голосом, так проще объяснить.</div>
+<div class="bubble voice"><span class="play" aria-hidden="true">▶</span><div><div class="wave" aria-hidden="true"></div><small>0:12 / 0:38</small></div></div>
+<div class="bubble mine">Слушаю. Мне нравится это направление.</div></div><div class="compose">Сообщение <span aria-hidden="true">↗</span></div></div>
+</section>
+<p class="note" aria-live="polite">Бумага · Тёплые поверхности, зелёный акцент и мягкие границы.</p>
+</main><script>
+const notes={paper:'Бумага · Тёплые поверхности, зелёный акцент и мягкие границы.',studio:'Студия · Чёткая сетка, прохладные поверхности и приглушённый индиго.',night:'Сумерки · Тёплый графит, кремовый текст и спокойный зелёный акцент.'};
+const stage=document.querySelector('.stage');
+document.querySelectorAll('nav button').forEach(button=>button.addEventListener('click',()=>{
+  stage.dataset.style=button.dataset.choice;
+  document.querySelectorAll('nav button').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
+  document.querySelector('.note').textContent=notes[button.dataset.choice];
+}));
+for(const height of [5,8,12,9,16,24,17,13,6,9,18,24,13,9,15,20,13,24,16,9,14,8,12,5,10,6]){
+  const bar=document.createElement('i');bar.style.setProperty('--n',height);document.querySelector('.wave').append(bar);
+}
+</script></body></html>

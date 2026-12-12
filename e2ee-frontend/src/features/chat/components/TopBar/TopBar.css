@@ -7,7 +7,7 @@
   justify-content: space-between;
 
   border-bottom: 1px solid var(--color-border);
-  background: rgba(255, 255, 255, 0.84);
+  background: color-mix(in srgb, var(--color-surface) 84%, transparent);
 
   backdrop-filter: blur(24px);
 }
@@ -28,38 +28,6 @@
 
 .topbar__user:hover {
   background: var(--color-surface-hover);
-}
-
-.topbar__avatar {
-  position: relative;
-
-  width: 42px;
-  height: 42px;
-
-  display: grid;
-  place-items: center;
-
-  border-radius: var(--radius-full);
-
-  background: var(--color-surface-muted);
-  color: var(--color-text-secondary);
-
-  font-size: var(--font-size-sm);
-  font-weight: 650;
-}
-
-.topbar__online {
-  position: absolute;
-  right: 0;
-  bottom: 1px;
-
-  width: 10px;
-  height: 10px;
-
-  border: 2px solid var(--color-surface);
-  border-radius: var(--radius-full);
-
-  background: var(--color-success);
 }
 
 .topbar__identity strong,
@@ -131,7 +99,7 @@
   padding: 8px;
   border: 1px solid var(--color-border);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.97);
+  background: color-mix(in srgb, var(--color-surface) 97%, transparent);
   box-shadow: var(--shadow-md);
   animation: topbar-menu-show var(--transition-fast);
   backdrop-filter: blur(20px);
@@ -159,6 +127,28 @@
 .topbar__menu button:disabled {
   cursor: wait;
   opacity: 0.5;
+}
+
+.topbar__menu button.is-danger {
+  color: #bd4a47;
+}
+
+.topbar__delete-confirm {
+  display: grid;
+  gap: 5px;
+  padding: 5px;
+}
+
+.topbar__delete-confirm strong {
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.topbar__delete-confirm p {
+  margin: 0 0 4px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .topbar__menu-divider {

@@ -6,6 +6,7 @@ import {
   filterChatSummaries,
   getChatPreview,
 } from '../../conversationMessages';
+import UserAvatar from '../../../../ui/UserAvatar/UserAvatar';
 
 import './ChatList.css';
 
@@ -31,34 +32,49 @@ export default function ChatList({
   userCache = {},
   activeChatUser,
   setActiveChatUser,
-  searchQuery = '',
-  setSearchQuery,
-  searchResults = [],
-  tryStartChat,
   messages = [],
   username: currentUsername,
   unreadCounts = {},
   historyPartners = [],
   chatPreferences = {},
+  contacts = [],
+  userProfiles = {},
+  onOpenContacts,
+  onOpenProfile,
 }) {
   const searchInputRef = useRef(null);
   const [activeFilter, setActiveFilter] = useState('all');
+  const [chatSearch, setChatSearch] = useState('');
   const historyPartnerSet = useMemo(
     () => new Set(historyPartners),
     [historyPartners],
   );
+  const contactUsernameSet = useMemo(
+    () => new Set(contacts.map((contact) => contact.username)),
+    [contacts],
+  );
+  const contactsByUsername = useMemo(
+    () => new Map(contacts.map((contact) => [contact.username, contact])),
+    [contacts],
+  );
+  const knownChatPartners = useMemo(
+    () => chatPartners.filter((partner) => (
+      historyPartnerSet.has(partner) || contactUsernameSet.has(partner)
+    )),
+    [chatPartners, contactUsernameSet, historyPartnerSet],
+  );
   const chatSummaries = useMemo(
     () => buildChatSummaries(
-      chatPartners,
+      knownChatPartners,
       messages,
       currentUsername,
       unreadCounts,
       chatPreferences,
     ),
     [
-      chatPartners,
       chatPreferences,
       currentUsername,
+      knownChatPartners,
       messages,
       unreadCounts,
     ],
@@ -67,10 +83,18 @@ export default function ChatList({
     () => filterChatSummaries(chatSummaries, activeFilter),
     [activeFilter, chatSummaries],
   );
+  const searchedChatSummaries = useMemo(() => {
+    const query = chatSearch.trim().toLocaleLowerCase('ru-RU');
+    if (!query) return visibleChatSummaries;
+    return visibleChatSummaries.filter(({ partner }) => (
+      `${userCache[partner] || partner} ${partner}`
+        .toLocaleLowerCase('ru-RU')
+        .includes(query)
+    ));
+  }, [chatSearch, userCache, visibleChatSummaries]);
 
   const startNewChat = () => {
-    setSearchQuery('');
-    searchInputRef.current?.focus();
+    onOpenContacts?.();
   };
 
   return (
@@ -79,7 +103,7 @@ export default function ChatList({
         <div>
           <h1>Чаты</h1>
           <span>
-            {chatPartners.length} {getDialogCountLabel(chatPartners.length)}
+            {knownChatPartners.length} {getDialogCountLabel(knownChatPartners.length)}
           </span>
         </div>
 
@@ -101,8 +125,8 @@ export default function ChatList({
           ref={searchInputRef}
           type="search"
           placeholder="Поиск"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
+          value={chatSearch}
+          onChange={(event) => setChatSearch(event.target.value)}
         />
       </label>
 
@@ -120,54 +144,32 @@ export default function ChatList({
         ))}
       </div>
 
-
-      {searchResults.length > 0 && (
-        <div className="chat-list__items">
-          {searchResults.map((user) => (
-            <button
-              key={user.username}
-              className="chat-list__item"
-              type="button"
-              onClick={() => tryStartChat(user.username)}
-            >
-              <div className="chat-list__avatar">
-                {user.username[0].toUpperCase()}
-              </div>
-
-              <div className="chat-list__content">
-                <strong>
-                  {user.display_name || user.username}
-                </strong>
-
-                <span>
-                  @{user.username}
-                </span>
-              </div>
-            </button>
-          ))}
-        </div>
-      )}
-
-
       <div className="chat-list__items">
 
-        {visibleChatSummaries.length === 0 ? (
+        {searchedChatSummaries.length === 0 ? (
           <div className="chat-list__empty">
-            {activeFilter === 'unread' && 'Нет непрочитанных чатов'}
-            {activeFilter === 'archive' && 'Архив пуст'}
-            {activeFilter === 'all' && (
+            {chatSearch.trim() && 'В ваших чатах совпадений не найдено'}
+            {!chatSearch.trim() && activeFilter === 'unread' && 'Нет непрочитанных чатов'}
+            {!chatSearch.trim() && activeFilter === 'archive' && 'Архив пуст'}
+            {!chatSearch.trim() && activeFilter === 'all' && (
               chatSummaries.length > 0 ? 'Все чаты в архиве' : 'Нет диалогов'
             )}
           </div>
         ) : (
 
-          visibleChatSummaries.map(({
+          searchedChatSummaries.map(({
             partner,
             lastMessage,
             unreadCount,
             pinned,
             muted,
-          }) => (
+          }) => {
+            const profile = userProfiles[partner] || contactsByUsername.get(partner);
+            const partnerDisplayName = (
+              profile?.display_name || userCache[partner] || partner
+            );
+
+            return (
             <button
               key={partner}
               className={`chat-list__item ${
@@ -175,18 +177,44 @@ export default function ChatList({
               }`}
               type="button"
               onClick={() => setActiveChatUser(partner)}
-            >
-
-              <div className="chat-list__avatar">
-                {(userCache[partner] || partner)[0].toUpperCase()}
+              >
+              <div
+                className="chat-list__avatar chat-list__profile-target"
+                role="button"
+                tabIndex={0}
+                title={`Открыть профиль @${partner}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpenProfile?.(partner);
+                }}
+                onKeyDown={(event) => {
+                  if (!['Enter', ' '].includes(event.key)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onOpenProfile?.(partner);
+                }}
+              >
+                <UserAvatar
+                  avatarUrl={profile?.avatar_url}
+                  displayName={partnerDisplayName}
+                  username={partner}
+                  online={profile?.is_online}
+                />
               </div>
 
 
               <div className="chat-list__content">
 
                 <div className="chat-list__topline">
-                  <strong>
-                    {userCache[partner] || partner}
+                  <strong
+                    className="chat-list__profile-target"
+                    title={`Открыть профиль @${partner}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onOpenProfile?.(partner);
+                    }}
+                  >
+                    {partnerDisplayName}
                   </strong>
                   <div className="chat-list__meta">
                     {pinned && (
@@ -221,7 +249,8 @@ export default function ChatList({
               </div>
 
             </button>
-          ))
+            );
+          })
 
         )}
 

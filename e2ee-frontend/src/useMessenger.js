@@ -1,31 +1,77 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   arrayBufferToBase64,
-  base64ToArrayBuffer,
-  createKeyEnvelopeV2,
   decryptMessagePacket,
-  fetchKeyEnvelope,
-  importVerifiedPrivateKey,
+  fetchActivePublicE2EEKey,
+  fetchKeyEnvelopes,
+  fetchPublicE2EEKey,
+  generateE2EEKeyMaterial,
+  getMessageKeyReferences,
+  getPublicKeyFingerprint,
+  rotateE2EEKey as rotateE2EEKeyRequest,
   unlockKeyEnvelope,
   updateKeyEnvelope,
 } from './crypto';
+import { observeContactKey, verifyContactKey } from './contactKeyTrust';
 import { createSessionLifecycle } from './sessionLifecycle';
 import {
   getSessionRefreshDelay,
+  listActiveSessions,
   refreshSession,
+  revokeDeviceSession as revokeDeviceSessionRequest,
+  revokeOtherSessions,
   revokeSession,
 } from './sessionApi';
-import { updateProfile } from './profileApi';
+import { updateAvatar, updateProfile } from './profileApi';
+import { isSafeAvatarDataUrl, prepareAvatarDataUrl } from './avatarImage';
 import {
   indexChatPreferences,
   listChatPreferences,
   updateChatPreference,
 } from './chatPreferencesApi';
+import {
+  addContact as addContactRequest,
+  listContacts,
+  removeContact as removeContactRequest,
+} from './contactsApi';
+import {
+  createChannel as createChannelRequest,
+  listChannelPosts as listChannelPostsRequest,
+  fetchChannelPostImage,
+  listMyChannels as listMyChannelsRequest,
+  listPublicChannels as listPublicChannelsRequest,
+  publishChannelPost as publishChannelPostRequest,
+  subscribeToChannel as subscribeToChannelRequest,
+  toggleChannelPostReaction as toggleChannelPostReactionRequest,
+  unsubscribeFromChannel as unsubscribeFromChannelRequest,
+} from './channelsApi';
+import {
+  clearConversationForSelf as clearConversationForSelfRequest,
+  deleteConversationForBoth as deleteConversationForBothRequest,
+  hideMessageForSelf as hideMessageForSelfRequest,
+} from './conversationApi';
+import {
+  deleteEncryptedAttachment,
+  fetchEncryptedAttachment,
+  uploadEncryptedAttachment,
+} from './attachmentApi';
+import {
+  decryptAttachmentCiphertext,
+  encryptAttachmentFile,
+  sanitizeAttachmentName,
+} from './attachmentCrypto';
+import {
+  getVoiceAttachmentMimeType,
+  isPlayableVoiceMessage,
+  isPreviewableImage,
+  isPreviewableVideo,
+} from './attachmentPresentation';
 import { buildWebSocketProtocols, buildWebSocketUrl } from './websocketUrl';
 import { formatMessageTime } from './features/chat/messageDates';
 import { advanceMessageStatus } from './features/chat/messageStatus';
 import {
   buildUnreadMessageCounts,
+  createCallEnvelope,
   createDeleteEnvelope,
   createEditEnvelope,
   createMessageEnvelope,
@@ -38,12 +84,56 @@ import {
   sortMessageEventsByServerOrder,
 } from './features/chat/messageEvents';
 import { createMessageEventQueue } from './features/chat/messageEventQueue';
+import { CALL_SIGNAL_TYPES } from './callProtocol';
+import { requestCallIceServers } from './callIceServers';
+import { useAudioCall } from './useAudioCall';
 
 // Укажи путь к звуковому файлу (из папки public или внешний URL)
 const NOTIFICATION_SOUND_URL = '/audio_2026-06-13_23-53-24.mp3';
 const DEFAULT_BIO = 'В сети СМЕРТЬ В НИЩЕТЕ';
 const HISTORY_PAGE_SIZE = 50;
 const UNREAD_HISTORY_PAGE_SIZE = 100;
+
+function sortContacts(contacts) {
+  return [...contacts].sort((first, second) => (
+    (first.display_name || first.username).localeCompare(
+      second.display_name || second.username,
+      'ru',
+    ) || first.username.localeCompare(second.username)
+  ));
+}
+
+function upsertChannel(channels, nextChannel) {
+  const hasChannel = channels.some((channel) => channel.slug === nextChannel.slug);
+  if (!hasChannel) return [nextChannel, ...channels];
+  return channels.map((channel) => (
+    channel.slug === nextChannel.slug ? nextChannel : channel
+  ));
+}
+
+function normalizePublicProfile(profile) {
+  const username = String(profile?.username || '').trim().toLowerCase();
+  if (!username) return null;
+
+  return {
+    username,
+    display_name: String(profile.display_name || username),
+    bio: String(profile.bio || ''),
+    avatar_url: isSafeAvatarDataUrl(profile.avatar_url)
+      ? profile.avatar_url
+      : null,
+    is_online: profile.is_online === true,
+  };
+}
+
+function createEmptyE2EEKeyState() {
+  return {
+    keyId: null,
+    publicKey: null,
+    privateKey: null,
+    privateKeys: new Map(),
+  };
+}
 
 function mergeEncryptedHistoryRows(...collections) {
   const rowsById = new Map();
@@ -65,6 +155,7 @@ export function useMessenger() {
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [bio, setBio] = useState(DEFAULT_BIO);
+  const [avatarUrl, setAvatarUrl] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -72,6 +163,7 @@ export function useMessenger() {
   const [activeChatUser, setActiveChatUser] = useState('');
   const [chatPartners, setChatPartners] = useState([]);
   const [userCache, setUserCache] = useState({});
+  const [userProfiles, setUserProfiles] = useState({});
   const [message, setMessage] = useState('');
   const [allMessages, setAllMessages] = useState([]);
   const [unreadCounts, setUnreadCounts] = useState({});
@@ -80,13 +172,25 @@ export function useMessenger() {
   const [historyPartners, setHistoryPartners] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
+  const [attachmentUploading, setAttachmentUploading] = useState(false);
+  const [attachmentProcessing, setAttachmentProcessing] = useState({});
   const [wsStatus, setWsStatus] = useState('offline');
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [viewingPartnerProfile, setViewingPartnerProfile] = useState(null);
+  const [contactKeyWarnings, setContactKeyWarnings] = useState({});
   const [searchQuery, setSearchQueryState] = useState('');
   const [searchResults, setSearchResults] = useState([]);
+  const [contacts, setContacts] = useState([]);
+  const [contactsLoading, setContactsLoading] = useState(false);
+  const [contactActions, setContactActions] = useState({});
+  const [publicChannels, setPublicChannels] = useState([]);
+  const [myChannels, setMyChannels] = useState([]);
+  const [channelsLoading, setChannelsLoading] = useState(false);
+  const [channelActions, setChannelActions] = useState({});
+  const [conversationActions, setConversationActions] = useState({});
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [e2eeKey, setE2EEKey] = useState(null);
 
   // Новый стейт для хранения кастомных пуш-уведомлений
   const [toasts, setToasts] = useState([]);
@@ -98,7 +202,7 @@ export function useMessenger() {
   const messageEventQueueRef = useRef(null);
   const historyBeforeIdRef = useRef(null);
   const historyLoadingRef = useRef(false);
-  const myKeysRef = useRef({ publicKey: null, privateKey: null });
+  const myKeysRef = useRef(createEmptyE2EEKeyState());
   const sessionTokenRef = useRef(null);
   const sessionRefreshPromiseRef = useRef(null);
   const sessionRevocationPromiseRef = useRef(null);
@@ -106,6 +210,11 @@ export function useMessenger() {
   const sessionLifecycleRef = useRef(null);
   const chatPreferencesRef = useRef({});
   const activeChatUserRef = useRef('');
+  const attachmentUploadOperationRef = useRef(null);
+  const attachmentOperationsRef = useRef(new Map());
+  const pendingAttachmentDeletesRef = useRef(new Map());
+  const contactKeyWarningNotifiedRef = useRef(new Set());
+  const publicChannelRequestRef = useRef(0);
 
   if (sessionLifecycleRef.current === null) {
     sessionLifecycleRef.current = createSessionLifecycle();
@@ -120,6 +229,7 @@ export function useMessenger() {
   const audioUnlockedRef = useRef(false);
 
   const userCacheRef = useRef({});
+  const userProfilesRef = useRef({});
   const inFlightFetchesRef = useRef(new Set());
   const nextToastIdRef = useRef(0);
 
@@ -128,6 +238,25 @@ export function useMessenger() {
     if (!nextQuery.trim()) {
       setSearchResults([]);
     }
+  };
+
+  const rememberUserProfiles = (profiles) => {
+    const normalizedProfiles = (Array.isArray(profiles) ? profiles : [profiles])
+      .map(normalizePublicProfile)
+      .filter(Boolean);
+    if (normalizedProfiles.length === 0) return;
+
+    const profilesByUsername = Object.fromEntries(
+      normalizedProfiles.map((profile) => [profile.username, profile]),
+    );
+    const namesByUsername = Object.fromEntries(
+      normalizedProfiles.map((profile) => [
+        profile.username,
+        profile.display_name || profile.username,
+      ]),
+    );
+    setUserProfiles((current) => ({ ...current, ...profilesByUsername }));
+    setUserCache((current) => ({ ...current, ...namesByUsername }));
   };
 
   const commitMessageEvents = (events, currentUsername = username) => {
@@ -144,6 +273,108 @@ export function useMessenger() {
     );
   };
 
+  function removeConversationFromMemory(partner) {
+    if (!partner) return;
+
+    const messages = updateMessageEvents((events) => events.filter((event) => (
+      !(
+        (event.from === username && event.to === partner) ||
+        (event.from === partner && event.to === username)
+      )
+    )));
+    setUnreadCounts(buildUnreadMessageCounts(messages, username));
+    setChatPartners((current) => current.filter((item) => item !== partner));
+    setHistoryPartners((current) => current.filter((item) => item !== partner));
+    setActiveChatUser((current) => (current === partner ? '' : current));
+  }
+
+  function clearInMemoryKeys() {
+    myKeysRef.current.privateKeys?.clear();
+    myKeysRef.current = createEmptyE2EEKeyState();
+  }
+
+  function setUnlockedKeyring({ activeKey, privateKeys }) {
+    clearInMemoryKeys();
+    myKeysRef.current = {
+      keyId: activeKey.keyId,
+      publicKey: activeKey.publicKey,
+      privateKey: activeKey.privateKey,
+      privateKeys,
+    };
+    setE2EEKey({
+      keyId: activeKey.keyId,
+      publicKey: activeKey.publicKey,
+      status: 'active',
+    });
+  }
+
+  async function unlockSessionKeyring(keyEnvelopes, accountPassword, accountUsername) {
+    if (!Array.isArray(keyEnvelopes)) {
+      throw new Error('Не получен список E2EE-ключей аккаунта');
+    }
+
+    const privateKeys = new Map();
+    let activeKey = null;
+    let migratedEnvelope = null;
+
+    for (const keyRecord of keyEnvelopes) {
+      if (keyRecord.status === 'revoked') continue;
+      const unlocked = await unlockKeyEnvelope({
+        keyEnvelope: keyRecord.key_envelope,
+        password: accountPassword,
+        username: accountUsername,
+        publicKey: keyRecord.public_key,
+      });
+      privateKeys.set(keyRecord.key_id, unlocked.privateKey);
+
+      if (keyRecord.status === 'active') {
+        if (activeKey) {
+          throw new Error('Получено несколько активных E2EE-ключей аккаунта');
+        }
+        activeKey = {
+          keyId: keyRecord.key_id,
+          publicKey: keyRecord.public_key,
+          privateKey: unlocked.privateKey,
+        };
+        migratedEnvelope = unlocked.migratedEnvelope;
+      } else if (unlocked.migratedEnvelope) {
+        throw new Error('Исторический E2EE-ключ требует неподдерживаемой миграции');
+      }
+    }
+
+    if (!activeKey) {
+      throw new Error('Не найден активный E2EE-ключ аккаунта');
+    }
+    return { activeKey, privateKeys, migratedEnvelope };
+  }
+
+  function getPrivateKeyForMessage(message, currentUsername, fallbackPrivateKey) {
+    const references = getMessageKeyReferences(message, currentUsername);
+    if (!references) {
+      return { privateKey: fallbackPrivateKey, references: null };
+    }
+    return {
+      privateKey: myKeysRef.current.privateKeys.get(references.myKeyId) ?? null,
+      references,
+    };
+  }
+
+  function serializeOutboundPacket(packet) {
+    const wirePacket = {
+      client_id: packet.clientId,
+      to: packet.to,
+      ciphertext: packet.ciphertext,
+      iv: packet.iv,
+      time: packet.time,
+      version: packet.version,
+    };
+    if (packet.version === 2) {
+      wirePacket.sender_key_id = packet.senderKeyId;
+      wirePacket.recipient_key_id = packet.recipientKeyId;
+    }
+    return wirePacket;
+  }
+
   const closeCurrentWebSocket = (reason) => {
     const currentWebSocket = wsRef.current;
     wsRef.current = null;
@@ -157,7 +388,25 @@ export function useMessenger() {
     }
   };
 
+  const sendCallSignal = (packet) => {
+    const websocket = wsRef.current;
+    const sessionGeneration = sessionLifecycleRef.current.currentGeneration();
+    if (
+      !sessionLifecycleRef.current.isActive(sessionGeneration) ||
+      websocket?.readyState !== WebSocket.OPEN
+    ) return false;
+
+    try {
+      websocket.send(JSON.stringify(packet));
+      return true;
+    } catch (error) {
+      console.warn('[Call] Не удалось отправить сигнальный пакет', error);
+      return false;
+    }
+  };
+
   const beginSession = () => {
+    audioCall.endAudioCall({ reason: 'ended', announce: false });
     const generation = sessionLifecycleRef.current.begin();
     closeCurrentWebSocket('Starting a new session');
     outboundQueueRef.current.clear();
@@ -165,13 +414,28 @@ export function useMessenger() {
     receivedMessageIdsRef.current.clear();
     messageEventsRef.current = [];
     messageEventQueueRef.current.reset();
+    attachmentUploadOperationRef.current = null;
+    attachmentOperationsRef.current.clear();
+    pendingAttachmentDeletesRef.current.clear();
+    contactKeyWarningNotifiedRef.current.clear();
     historyBeforeIdRef.current = null;
     historyLoadingRef.current = false;
     chatPreferencesRef.current = {};
     setHistoryLoading(false);
     setHasOlderMessages(false);
+    setAttachmentUploading(false);
+    setAttachmentProcessing({});
     setChatPreferences({});
     setChatPreferenceSaving({});
+    setContacts([]);
+    setContactsLoading(false);
+    setContactActions({});
+    setPublicChannels([]);
+    setMyChannels([]);
+    setChannelsLoading(false);
+    setChannelActions({});
+    setConversationActions({});
+    setContactKeyWarnings({});
     setWsStatus('offline');
     return generation;
   };
@@ -265,6 +529,9 @@ export function useMessenger() {
     const outboundQueue = outboundQueueRef.current;
     const deliveryReceiptQueue = deliveryReceiptQueueRef.current;
     const receivedMessageIds = receivedMessageIdsRef.current;
+    const attachmentOperations = attachmentOperationsRef.current;
+    const pendingAttachmentDeletes = pendingAttachmentDeletesRef.current;
+    const contactKeyWarningNotifications = contactKeyWarningNotifiedRef.current;
 
     return () => {
       sessionLifecycleRef.current.end();
@@ -274,7 +541,11 @@ export function useMessenger() {
       receivedMessageIds.clear();
       messageEventsRef.current = [];
       messageEventQueueRef.current.reset();
-      myKeysRef.current = { publicKey: null, privateKey: null };
+      attachmentUploadOperationRef.current = null;
+      attachmentOperations.clear();
+      pendingAttachmentDeletes.clear();
+      contactKeyWarningNotifications.clear();
+      clearInMemoryKeys();
       sessionTokenRef.current = null;
       sessionRefreshPromiseRef.current = null;
       chatPreferencesRef.current = {};
@@ -284,6 +555,10 @@ export function useMessenger() {
   useEffect(() => {
     userCacheRef.current = userCache;
   }, [userCache]);
+
+  useEffect(() => {
+    userProfilesRef.current = userProfiles;
+  }, [userProfiles]);
 
   useEffect(() => {
     activeChatUserRef.current = activeChatUser;
@@ -309,6 +584,7 @@ export function useMessenger() {
           const data = await res.json();
           if (sessionLifecycleRef.current.isActive(sessionGeneration)) {
             setSearchResults(data);
+            rememberUserProfiles(data);
           }
         }
       } catch (error) {
@@ -341,6 +617,29 @@ export function useMessenger() {
     }, 300);
   };
 
+  const audioCall = useAudioCall({
+    sendSignal: sendCallSignal,
+    getIceServers: () => requestCallIceServers(sessionTokenRef.current),
+    notify: showNotification,
+    onCallStarted: ({ callId, peer, mediaType }) => {
+      recordCallEvent({
+        callId,
+        peer,
+        phase: 'started',
+        mediaType,
+      });
+    },
+    onCallEnded: ({ callId, peer, mediaType, durationSeconds }) => {
+      recordCallEvent({
+        callId,
+        peer,
+        phase: 'ended',
+        mediaType,
+        durationSeconds,
+      });
+    },
+  });
+
   async function fetchAndCacheUser(login) {
     if (!login) return '';
     const sessionGeneration = sessionLifecycleRef.current.currentGeneration();
@@ -348,7 +647,9 @@ export function useMessenger() {
 
     const cleanLogin = login.trim().toLowerCase();
 
-    if (userCacheRef.current[cleanLogin]) return userCacheRef.current[cleanLogin];
+    if (userProfilesRef.current[cleanLogin]) {
+      return userProfilesRef.current[cleanLogin].display_name;
+    }
     if (inFlightFetchesRef.current.has(cleanLogin)) return cleanLogin;
     inFlightFetchesRef.current.add(cleanLogin);
     try {
@@ -359,7 +660,7 @@ export function useMessenger() {
       ) {
         const data = await res.json();
         if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return '';
-        setUserCache(prev => ({ ...prev, [cleanLogin]: data.display_name }));
+        rememberUserProfiles([data]);
         return data.display_name;
       }
     } catch (e) { console.error(e); }
@@ -381,7 +682,24 @@ export function useMessenger() {
       ) {
         const data = await res.json();
         if (sessionLifecycleRef.current.isActive(sessionGeneration)) {
-          setViewingPartnerProfile(data);
+          rememberUserProfiles([data]);
+          const keyFingerprint = await getPublicKeyFingerprint(data.public_key);
+          if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return false;
+
+          const keyTrust = observeContactKey(
+            username,
+            data.username,
+            keyFingerprint,
+          );
+          updateContactKeyWarning(data.username, keyTrust);
+          setViewingPartnerProfile({
+            ...data,
+            keyFingerprint,
+            keyTrust,
+            isContact: contacts.some(
+              (contact) => contact.username === data.username,
+            ),
+          });
           return true;
         }
       }
@@ -391,6 +709,157 @@ export function useMessenger() {
         console.error('[PROFILE] Не удалось открыть профиль собеседника', error);
         showNotification('Не удалось загрузить профиль собеседника.', 'error');
       }
+      return false;
+    }
+  }
+
+  function updateContactKeyWarning(partnerUsername, keyTrust) {
+    if (!partnerUsername) return;
+
+    setContactKeyWarnings((current) => {
+      if (keyTrust?.status === 'changed') {
+        return {
+          ...current,
+          [partnerUsername]: {
+            fingerprint: keyTrust.fingerprint,
+            previousFingerprint: keyTrust.previousFingerprint,
+          },
+        };
+      }
+
+      if (!current[partnerUsername]) return current;
+      const next = { ...current };
+      delete next[partnerUsername];
+      return next;
+    });
+  }
+
+  async function resolveContactKey(
+    partnerUsername,
+    currentUsername,
+    sessionGeneration,
+    profileCache = null,
+  ) {
+    const cachedContact = profileCache?.get(partnerUsername);
+    let profile = cachedContact?.profile ?? cachedContact;
+    if (!profile) {
+      const response = await fetch(`/user/${partnerUsername}`);
+      if (!response.ok) {
+        throw new Error(`Не удалось получить ключ контакта: HTTP ${response.status}`);
+      }
+      profile = await response.json();
+    }
+    let activeKey = cachedContact?.activeKey;
+    if (!activeKey) {
+      activeKey = await fetchActivePublicE2EEKey(partnerUsername);
+    }
+    profileCache?.set(partnerUsername, { profile, activeKey });
+    if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return null;
+
+    const keyFingerprint = activeKey.fingerprint;
+    if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return null;
+
+    const keyTrust = observeContactKey(
+      currentUsername,
+      profile.username || partnerUsername,
+      keyFingerprint,
+    );
+    updateContactKeyWarning(profile.username || partnerUsername, keyTrust);
+    return {
+      profile: { ...profile, public_key: activeKey.public_key },
+      keyId: activeKey.key_id,
+      keyFingerprint,
+      keyTrust,
+    };
+  }
+
+  async function resolveV2PacketContactKey(
+    encryptedMessage,
+    currentUsername,
+    sessionGeneration,
+    profileCache = null,
+    keyCache = null,
+  ) {
+    const references = getMessageKeyReferences(
+      encryptedMessage,
+      currentUsername,
+    );
+    if (!references) return null;
+
+    const cacheKey = `${references.partnerUsername}:${references.partnerKeyId}`;
+    let packetKey = keyCache?.get(cacheKey);
+    if (!packetKey) {
+      packetKey = await fetchPublicE2EEKey(
+        references.partnerUsername,
+        references.partnerKeyId,
+      );
+      keyCache?.set(cacheKey, packetKey);
+    }
+    if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return null;
+    if (packetKey.status === 'revoked') {
+      throw new Error('Ключ E2EE-пакета отозван');
+    }
+
+    const cachedContact = profileCache?.get(references.partnerUsername);
+    let profile = cachedContact?.profile ?? cachedContact;
+    if (!profile) {
+      const response = await fetch(`/user/${references.partnerUsername}`);
+      if (!response.ok) {
+        throw new Error('Не удалось получить профиль контакта для E2EE-пакета');
+      }
+      profile = await response.json();
+      profileCache?.set(references.partnerUsername, { profile });
+    }
+    if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return null;
+
+    const keyTrust = packetKey.status === 'active'
+      ? observeContactKey(
+        currentUsername,
+        profile.username || references.partnerUsername,
+        packetKey.fingerprint,
+      )
+      : { status: 'historical' };
+    if (packetKey.status === 'active') {
+      updateContactKeyWarning(
+        profile.username || references.partnerUsername,
+        keyTrust,
+      );
+    }
+
+    return {
+      profile: { ...profile, public_key: packetKey.public_key },
+      keyId: packetKey.key_id,
+      keyFingerprint: packetKey.fingerprint,
+      keyTrust,
+      status: packetKey.status,
+      references,
+    };
+  }
+
+  function verifyPartnerKey() {
+    const profile = viewingPartnerProfile;
+    if (!profile?.username || !profile.keyFingerprint) return false;
+
+    try {
+      const keyTrust = verifyContactKey(
+        username,
+        profile.username,
+        profile.keyFingerprint,
+      );
+      setViewingPartnerProfile((current) => (
+        current
+          ? { ...current, keyTrust }
+          : current
+      ));
+      updateContactKeyWarning(profile.username, keyTrust);
+      contactKeyWarningNotifiedRef.current.delete(
+        `${profile.username}:${profile.keyFingerprint}`,
+      );
+      showNotification('Отпечаток ключа отмечен как сверенный.', 'success');
+      return true;
+    } catch (error) {
+      console.error('[E2EE] Не удалось сохранить проверку ключа', error);
+      showNotification('Не удалось сохранить проверку ключа.', 'error');
       return false;
     }
   }
@@ -412,7 +881,7 @@ export function useMessenger() {
       const data = await res.json();
       if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return false;
 
-      setUserCache(prev => ({ ...prev, [cleanTarget]: data.display_name }));
+      rememberUserProfiles([data]);
       setChatPartners(prev => prev.includes(cleanTarget) ? prev : [...prev, cleanTarget]);
       setActiveChatUser(cleanTarget);
       setSearchQuery('');
@@ -454,16 +923,569 @@ export function useMessenger() {
 
       setDisplayName(data.display_name);
       setBio(data.bio);
-      setUserCache((current) => ({
-        ...current,
-        [username]: data.display_name,
-      }));
+      rememberUserProfiles([{
+        username,
+        display_name: data.display_name,
+        bio: data.bio,
+        avatar_url: avatarUrl,
+      }]);
       showNotification('Профиль обновлён.', 'success');
       return true;
     } catch (error) {
       if (lifecycle.isActive(sessionGeneration)) {
         console.error('[PROFILE] Не удалось обновить профиль', error);
         showNotification('Не удалось сохранить профиль.', 'error');
+      }
+      return false;
+    }
+  }
+
+  async function changeAvatar(file) {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    try {
+      const avatarDataUrl = await prepareAvatarDataUrl(file);
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      const requestAvatarUpdate = () => updateAvatar(
+        sessionTokenRef.current,
+        avatarDataUrl,
+      );
+      let data;
+      try {
+        data = await requestAvatarUpdate();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        data = await requestAvatarUpdate();
+      }
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      setAvatarUrl(data.avatar_url || '');
+      rememberUserProfiles([{
+        username,
+        display_name: displayName,
+        bio,
+        avatar_url: data.avatar_url,
+      }]);
+      showNotification('Аватар обновлён.', 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[PROFILE] Не удалось обновить аватар', error);
+        showNotification(error.message || 'Не удалось обновить аватар.', 'error');
+      }
+      return false;
+    }
+  }
+
+  async function loadContacts() {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return;
+
+    setContactsLoading(true);
+    try {
+      const requestContacts = () => listContacts(sessionTokenRef.current);
+      let loadedContacts;
+
+      try {
+        loadedContacts = await requestContacts();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return;
+        loadedContacts = await requestContacts();
+      }
+
+      if (!lifecycle.isActive(sessionGeneration)) return;
+      setContacts(sortContacts(loadedContacts));
+      rememberUserProfiles(loadedContacts);
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Contacts] Не удалось загрузить контакты', error);
+        showNotification('Не удалось загрузить контакты.', 'error');
+      }
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setContactsLoading(false);
+      }
+    }
+  }
+
+  async function addContact(contactUsername) {
+    if (!contactUsername || contactUsername === username) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    setContactActions((current) => ({
+      ...current,
+      [contactUsername]: 'adding',
+    }));
+    try {
+      const requestAdd = () => addContactRequest(
+        sessionTokenRef.current,
+        contactUsername,
+      );
+      let contact;
+
+      try {
+        contact = await requestAdd();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        contact = await requestAdd();
+      }
+
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      setContacts((current) => sortContacts([
+        ...current.filter((item) => item.username !== contact.username),
+        contact,
+      ]));
+      rememberUserProfiles([contact]);
+      showNotification(`@${contact.username} добавлен в контакты.`, 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Contacts] Не удалось добавить контакт', error);
+        showNotification(
+          error.message || 'Не удалось добавить контакт.',
+          'error',
+        );
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setContactActions((current) => {
+          const next = { ...current };
+          delete next[contactUsername];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function removeContact(contactUsername) {
+    if (!contactUsername) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    setContactActions((current) => ({
+      ...current,
+      [contactUsername]: 'removing',
+    }));
+    try {
+      const requestRemoval = () => removeContactRequest(
+        sessionTokenRef.current,
+        contactUsername,
+      );
+
+      try {
+        await requestRemoval();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        await requestRemoval();
+      }
+
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      setContacts((current) => current.filter(
+        (contact) => contact.username !== contactUsername,
+      ));
+      showNotification(`@${contactUsername} удалён из контактов.`, 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Contacts] Не удалось удалить контакт', error);
+        showNotification(
+          error.message || 'Не удалось удалить контакт.',
+          'error',
+        );
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setContactActions((current) => {
+          const next = { ...current };
+          delete next[contactUsername];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function requestWithSessionRefresh(request, sessionGeneration) {
+    const lifecycle = sessionLifecycleRef.current;
+    try {
+      return await request();
+    } catch (error) {
+      if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+        throw error;
+      }
+      await refreshAccessToken(username, sessionGeneration);
+      if (!lifecycle.isActive(sessionGeneration)) return null;
+      return request();
+    }
+  }
+
+  async function loadPublicChannels(query = '') {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return [];
+
+    const requestId = publicChannelRequestRef.current + 1;
+    publicChannelRequestRef.current = requestId;
+    setChannelsLoading(true);
+    try {
+      const loadedChannels = await requestWithSessionRefresh(
+        () => listPublicChannelsRequest(sessionTokenRef.current, { query }),
+        sessionGeneration,
+      );
+      if (
+        loadedChannels == null ||
+        !lifecycle.isActive(sessionGeneration) ||
+        requestId !== publicChannelRequestRef.current
+      ) return [];
+
+      setPublicChannels(loadedChannels);
+      return loadedChannels;
+    } catch (error) {
+      if (
+        lifecycle.isActive(sessionGeneration) &&
+        requestId === publicChannelRequestRef.current
+      ) {
+        console.error('[Channels] Не удалось загрузить публичные каналы', error);
+        showNotification(
+          error.message || 'Не удалось загрузить публичные каналы.',
+          'error',
+        );
+      }
+      return [];
+    } finally {
+      if (
+        lifecycle.isActive(sessionGeneration) &&
+        requestId === publicChannelRequestRef.current
+      ) {
+        setChannelsLoading(false);
+      }
+    }
+  }
+
+  async function loadMyChannels() {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return [];
+
+    try {
+      const loadedChannels = await requestWithSessionRefresh(
+        () => listMyChannelsRequest(sessionTokenRef.current),
+        sessionGeneration,
+      );
+      if (loadedChannels == null || !lifecycle.isActive(sessionGeneration)) return [];
+      setMyChannels(loadedChannels);
+      return loadedChannels;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось загрузить мои каналы', error);
+        showNotification(
+          error.message || 'Не удалось загрузить ваши каналы.',
+          'error',
+        );
+      }
+      return [];
+    }
+  }
+
+  async function createChannel(data) {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return null;
+
+    setChannelActions((current) => ({ ...current, create: 'creating' }));
+    try {
+      const channel = await requestWithSessionRefresh(
+        () => createChannelRequest(sessionTokenRef.current, data),
+        sessionGeneration,
+      );
+      if (channel == null || !lifecycle.isActive(sessionGeneration)) return null;
+
+      setMyChannels((current) => upsertChannel(current, channel));
+      if (channel.visibility === 'public') {
+        setPublicChannels((current) => upsertChannel(current, channel));
+      }
+      showNotification(`Канал «${channel.title}» создан.`, 'success');
+      return channel;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось создать канал', error);
+        showNotification(error.message || 'Не удалось создать канал.', 'error');
+      }
+      return null;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setChannelActions((current) => {
+          const next = { ...current };
+          delete next.create;
+          return next;
+        });
+      }
+    }
+  }
+
+  async function subscribeToChannel(slug) {
+    if (!slug) return null;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return null;
+
+    const actionKey = `subscribe:${slug}`;
+    setChannelActions((current) => ({ ...current, [actionKey]: 'subscribing' }));
+    try {
+      const channel = await requestWithSessionRefresh(
+        () => subscribeToChannelRequest(sessionTokenRef.current, slug),
+        sessionGeneration,
+      );
+      if (channel == null || !lifecycle.isActive(sessionGeneration)) return null;
+
+      setPublicChannels((current) => upsertChannel(current, channel));
+      setMyChannels((current) => upsertChannel(current, channel));
+      showNotification(`Вы подписались на «${channel.title}».`, 'success');
+      return channel;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось подписаться на канал', error);
+        showNotification(error.message || 'Не удалось подписаться на канал.', 'error');
+      }
+      return null;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setChannelActions((current) => {
+          const next = { ...current };
+          delete next[actionKey];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function unsubscribeFromChannel(slug) {
+    if (!slug) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    const actionKey = `unsubscribe:${slug}`;
+    setChannelActions((current) => ({ ...current, [actionKey]: 'unsubscribing' }));
+    try {
+      await requestWithSessionRefresh(
+        () => unsubscribeFromChannelRequest(sessionTokenRef.current, slug),
+        sessionGeneration,
+      );
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      setMyChannels((current) => current.filter((channel) => channel.slug !== slug));
+      setPublicChannels((current) => current.map((channel) => (
+        channel.slug === slug
+          ? { ...channel, is_subscribed: false, role: null }
+          : channel
+      )));
+      showNotification('Подписка на канал отменена.', 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось отменить подписку', error);
+        showNotification(error.message || 'Не удалось отменить подписку.', 'error');
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setChannelActions((current) => {
+          const next = { ...current };
+          delete next[actionKey];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function loadChannelPosts(slug) {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration) || !slug) return null;
+
+    try {
+      const posts = await requestWithSessionRefresh(
+        () => listChannelPostsRequest(sessionTokenRef.current, slug),
+        sessionGeneration,
+      );
+      return lifecycle.isActive(sessionGeneration) ? posts : null;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось загрузить публикации', error);
+        showNotification(error.message || 'Не удалось загрузить публикации.', 'error');
+      }
+      return null;
+    }
+  }
+
+  async function loadChannelPostImage(slug, postId) {
+    const generation = sessionLifecycleRef.current.currentGeneration();
+    try {
+      return await requestWithSessionRefresh(
+        () => fetchChannelPostImage(sessionTokenRef.current, slug, postId),
+        generation,
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  async function publishChannelPost(slug, data) {
+    if (!slug) return null;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return null;
+
+    const actionKey = `post:${slug}`;
+    setChannelActions((current) => ({ ...current, [actionKey]: 'publishing' }));
+    try {
+      const post = await requestWithSessionRefresh(
+        () => publishChannelPostRequest(sessionTokenRef.current, slug, data),
+        sessionGeneration,
+      );
+      if (post == null || !lifecycle.isActive(sessionGeneration)) return null;
+      showNotification('Публикация отправлена.', 'success');
+      return post;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось опубликовать запись', error);
+        showNotification(error.message || 'Не удалось опубликовать запись.', 'error');
+      }
+      return null;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setChannelActions((current) => {
+          const next = { ...current };
+          delete next[actionKey];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function toggleChannelPostReaction(slug, postId, reaction) {
+    if (!slug || !Number.isInteger(postId)) return null;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return null;
+
+    const actionKey = `reaction:${slug}:${postId}`;
+    setChannelActions((current) => ({ ...current, [actionKey]: 'updating' }));
+    try {
+      const summary = await requestWithSessionRefresh(
+        () => toggleChannelPostReactionRequest(
+          sessionTokenRef.current,
+          slug,
+          postId,
+          reaction,
+        ),
+        sessionGeneration,
+      );
+      return lifecycle.isActive(sessionGeneration) ? summary : null;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Channels] Не удалось обновить реакцию', error);
+        showNotification(error.message || 'Не удалось обновить реакцию.', 'error');
+      }
+      return null;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setChannelActions((current) => {
+          const next = { ...current };
+          delete next[actionKey];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function rotateE2EEKey(accountPassword) {
+    if (!accountPassword) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (
+      !lifecycle.isActive(sessionGeneration) ||
+      !sessionTokenRef.current ||
+      !myKeysRef.current.privateKey ||
+      !myKeysRef.current.keyId
+    ) return false;
+
+    try {
+      const keyMaterial = await generateE2EEKeyMaterial(accountPassword);
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      const requestRotation = () => rotateE2EEKeyRequest(
+        sessionTokenRef.current,
+        accountPassword,
+        keyMaterial.publicKey,
+        keyMaterial.keyEnvelope,
+      );
+      let rotation;
+
+      try {
+        rotation = await requestRotation();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        rotation = await requestRotation();
+      }
+
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      const privateKeys = new Map(myKeysRef.current.privateKeys);
+      privateKeys.set(rotation.activeKey.key_id, keyMaterial.privateKey);
+      setUnlockedKeyring({
+        activeKey: {
+          keyId: rotation.activeKey.key_id,
+          publicKey: rotation.activeKey.public_key,
+          privateKey: keyMaterial.privateKey,
+        },
+        privateKeys,
+      });
+      showNotification(
+        'E2EE-ключ обновлён. Предыдущий ключ сохранён для истории.',
+        'success',
+      );
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[E2EE] Не удалось обновить ключ', error);
+        showNotification(
+          error.message || 'Не удалось обновить E2EE-ключ.',
+          'error',
+        );
       }
       return false;
     }
@@ -551,23 +1573,20 @@ export function useMessenger() {
 
     setSessionsLoading(true);
     try {
-      const requestSessions = () => fetch('/sessions', {
-        headers: { Authorization: `Bearer ${sessionTokenRef.current}` },
-        cache: 'no-store',
-      });
-      let response = await requestSessions();
+      const requestSessions = () => listActiveSessions(sessionTokenRef.current);
+      let data;
 
-      if (response.status === 401 && lifecycle.isActive(sessionGeneration)) {
+      try {
+        data = await requestSessions();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
         await refreshAccessToken(username, sessionGeneration);
         if (!lifecycle.isActive(sessionGeneration)) return;
-        response = await requestSessions();
+        data = await requestSessions();
       }
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const data = await response.json();
       if (lifecycle.isActive(sessionGeneration)) {
         setSessions(data);
       }
@@ -589,13 +1608,7 @@ export function useMessenger() {
     if (!lifecycle.isActive(sessionGeneration)) return false;
 
     try {
-      const response = await fetch(`/sessions/${encodeURIComponent(sessionId)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${sessionTokenRef.current}` },
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
+      await revokeDeviceSessionRequest(sessionTokenRef.current, sessionId);
       if (lifecycle.isActive(sessionGeneration)) {
         setSessions((current) => current.filter((item) => item.id !== sessionId));
         showNotification('Сессия на устройстве завершена.', 'success');
@@ -605,6 +1618,35 @@ export function useMessenger() {
       if (lifecycle.isActive(sessionGeneration)) {
         console.error('[AUTH] Не удалось завершить сессию', error);
         showNotification('Не удалось завершить выбранную сессию.', 'error');
+      }
+      return false;
+    }
+  }
+
+  async function revokeOtherDeviceSessions() {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    try {
+      const revokedSessionIds = await revokeOtherSessions(sessionTokenRef.current);
+      if (lifecycle.isActive(sessionGeneration)) {
+        const revokedSessionIdSet = new Set(revokedSessionIds);
+        setSessions((current) => current.filter(
+          (item) => item.current || !revokedSessionIdSet.has(item.id),
+        ));
+        showNotification(
+          revokedSessionIds.length > 0
+            ? 'Все другие сессии завершены.'
+            : 'Других активных сессий нет.',
+          'success',
+        );
+      }
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[AUTH] Не удалось завершить другие сессии', error);
+        showNotification('Не удалось завершить другие сессии.', 'error');
       }
       return false;
     }
@@ -707,16 +1749,16 @@ export function useMessenger() {
   }
 
   async function cachePartnerNames(partners, sessionGeneration) {
-    const newNamesToCache = {};
+    const newProfilesToCache = [];
     await Promise.all(partners.map(async (partner) => {
       if (!sessionLifecycleRef.current.isActive(sessionGeneration)) return;
-      if (userCacheRef.current[partner]) return;
+      if (userProfilesRef.current[partner]) return;
 
       try {
         const response = await fetch(`/user/${partner}`);
         if (!response.ok) return;
         const userData = await response.json();
-        newNamesToCache[partner] = userData.display_name;
+        newProfilesToCache.push(userData);
       } catch (error) {
         console.error('[History] Не удалось загрузить имя пользователя', error);
       }
@@ -724,9 +1766,9 @@ export function useMessenger() {
 
     if (
       sessionLifecycleRef.current.isActive(sessionGeneration) &&
-      Object.keys(newNamesToCache).length > 0
+      newProfilesToCache.length > 0
     ) {
-      setUserCache((current) => ({ ...current, ...newNamesToCache }));
+      rememberUserProfiles(newProfilesToCache);
     }
   }
 
@@ -737,15 +1779,57 @@ export function useMessenger() {
     sessionGeneration,
   ) {
     const decryptedEvents = [];
+    const partnerProfiles = new Map();
+    const packetKeys = new Map();
 
     for (const encryptedMessage of encryptedMessages) {
       if (!sessionLifecycleRef.current.isActive(sessionGeneration)) break;
 
       try {
+        const { privateKey: messagePrivateKey, references } = getPrivateKeyForMessage(
+          encryptedMessage,
+          currentUsername,
+          myPrivateKey,
+        );
+        if (!messagePrivateKey) {
+          console.warn(
+            '[History] Не найден разблокированный ключ для E2EE-пакета',
+            { messageId: encryptedMessage.id, version: encryptedMessage.version },
+          );
+          continue;
+        }
+
+        let verifiedContact = null;
+        if (references) {
+          verifiedContact = await resolveV2PacketContactKey(
+            encryptedMessage,
+            currentUsername,
+            sessionGeneration,
+            partnerProfiles,
+            packetKeys,
+          );
+          if (!sessionLifecycleRef.current.isActive(sessionGeneration)) break;
+          if (!verifiedContact || verifiedContact.keyTrust.status === 'changed') {
+            continue;
+          }
+        } else if (encryptedMessage.from !== currentUsername) {
+          verifiedContact = await resolveContactKey(
+            encryptedMessage.from,
+            currentUsername,
+            sessionGeneration,
+            partnerProfiles,
+          );
+          if (!sessionLifecycleRef.current.isActive(sessionGeneration)) break;
+          if (!verifiedContact || verifiedContact.keyTrust.status === 'changed') {
+            continue;
+          }
+        }
+
         const decryptedText = await decryptMessagePacket(
           encryptedMessage,
-          myPrivateKey,
+          messagePrivateKey,
           currentUsername,
+          verifiedContact?.profile,
         );
         const createdAt = encryptedMessage.created_at ?? null;
         decryptedEvents.push(parseMessageEvent(decryptedText, {
@@ -959,30 +2043,10 @@ export function useMessenger() {
         return;
       }
       try {
-        // Генерация криптографических ключей ECDH
-        const generatedKeys = await window.crypto.subtle.generateKey(
-          { name: "ECDH", namedCurve: "P-256" },
-          true,
-          ["deriveBits", "deriveKey"]
-        );
-
-        // Экспорт публичного ключа в формат JWK
-        const publicKeyJwk = await window.crypto.subtle.exportKey("jwk", generatedKeys.publicKey);
-
-        // Экспорт частного ключа в PKCS8
-        const privateKeyPkcs8 = await window.crypto.subtle.exportKey("pkcs8", generatedKeys.privateKey);
-        let keyEnvelope;
-        let sessionPrivateKey;
-
-        try {
-          keyEnvelope = await createKeyEnvelopeV2(privateKeyPkcs8, password);
-          sessionPrivateKey = await importVerifiedPrivateKey(
-            privateKeyPkcs8,
-            publicKeyJwk
-          );
-        } finally {
-          new Uint8Array(privateKeyPkcs8).fill(0);
-        }
+        const {
+          publicKey: publicKeyJwk,
+          keyEnvelope,
+        } = await generateE2EEKeyMaterial(password);
 
         const resp = await fetch(`/register`, {
           method: "POST",
@@ -999,72 +2063,22 @@ export function useMessenger() {
         });
 
         if (!resp.ok) {
-          const data = await resp.json();
-          showNotification(data.detail || "Ошибка регистрации", "error");
+          const { detail } = await resp.json();
+          const validationMessage = Array.isArray(detail)
+            ? detail.find((issue) => typeof issue?.msg === 'string')?.msg
+            : null;
+          showNotification(
+            (typeof detail === 'string' ? detail : validationMessage) || "Ошибка регистрации",
+            "error",
+          );
           return;
         }
 
-        // Сохранение ключей в ref для дальнейшего использования
-        myKeysRef.current = {
-          publicKey: publicKeyJwk,
-          privateKey: sessionPrivateKey,
-        };
-
-        showNotification("Регистрация успешна! Входим...", "success");
-
-        const loginResp = await fetch(`/login`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            username: username,
-            password: password,
-          }),
-        });
-
-        let autoLoginSucceeded = false;
-
-        if (loginResp.ok) {
-          const loginData = await loginResp.json();
-          const loggedUser = loginData.user;
-          const sessionGeneration = beginSession();
-
-          setUserId(loggedUser.id);
-          sessionTokenRef.current = loginData.access_token;
-          setUsername(loggedUser.username);
-          setDisplayName(loggedUser.display_name || loggedUser.username);
-          setEmail(loggedUser.email || '');
-          setBio(loggedUser.bio || DEFAULT_BIO);
-          setIsLoggedIn(true);
-
-          scheduleSessionRefresh(
-            loggedUser.username,
-            sessionGeneration,
-            loginData.expires_in,
-          );
-
-          initWebSocket(
-            loggedUser.username,
-            loginData.access_token,
-            sessionGeneration
-          );
-
-          showNotification("Добро пожаловать!", "success");
-          autoLoginSucceeded = true;
-        } else {
-          showNotification(
-            "Аккаунт создан. Выполните вход.",
-            "success"
-          );
-        }
-
+        showNotification(
+          "Письмо отправлено. Подтвердите email по ссылке и войдите в аккаунт.",
+          "success",
+        );
         setIsRegMode(false);
-        if (!autoLoginSucceeded) {
-          myKeysRef.current = { publicKey: null, privateKey: null };
-          setUsername('');
-          setDisplayName('');
-          setEmail('');
-        }
         setPassword('');
         setConfirmPassword('');
       } catch (err) {
@@ -1095,22 +2109,22 @@ export function useMessenger() {
 
         const data = await resp.json();
         const loggedUser = data.user;
-        myKeysRef.current = { publicKey: null, privateKey: null };
+        clearInMemoryKeys();
 
         // Попытка восстановить privateKey из зашифрованных данных
         try {
-          const userData = await fetchKeyEnvelope(data.access_token);
-          const { privateKey, migratedEnvelope } = await unlockKeyEnvelope({
-            keyEnvelope: userData.key_envelope,
+          const keyEnvelopes = await fetchKeyEnvelopes(data.access_token);
+          const {
+            activeKey,
+            privateKeys,
+            migratedEnvelope,
+          } = await unlockSessionKeyring(
+            keyEnvelopes,
             password,
-            username: loggedUser.username,
-            publicKey: userData.public_key,
-          });
+            loggedUser.username,
+          );
 
-          myKeysRef.current = {
-            publicKey: userData.public_key,
-            privateKey
-          };
+          setUnlockedKeyring({ activeKey, privateKeys });
 
           if (migratedEnvelope) {
             try {
@@ -1128,7 +2142,7 @@ export function useMessenger() {
           }
         } catch (keyErr) {
           console.error('[Login] Ошибка восстановления приватного ключа:', keyErr);
-          myKeysRef.current = { publicKey: null, privateKey: null };
+          clearInMemoryKeys();
           showNotification(
             'Не удалось разблокировать ключи аккаунта. Вход остановлен.',
             'error'
@@ -1149,6 +2163,8 @@ export function useMessenger() {
         setDisplayName(loggedUser.display_name || loggedUser.username);
         setEmail(loggedUser.email || '');
         setBio(loggedUser.bio || DEFAULT_BIO);
+        setAvatarUrl(loggedUser.avatar_url || '');
+        rememberUserProfiles([loggedUser]);
         setIsLoggedIn(true);
 
         scheduleSessionRefresh(
@@ -1225,13 +2241,7 @@ export function useMessenger() {
         if (!isCurrentSocket()) return;
 
         try {
-          ws.send(JSON.stringify({
-            client_id: queued.clientId,
-            to: queued.to,
-            ciphertext: queued.ciphertext,
-            iv: queued.iv,
-            time: queued.time
-          }));
+          ws.send(JSON.stringify(serializeOutboundPacket(queued)));
         } catch (error) {
           console.warn('[WS] Сообщение осталось в очереди подтверждения', error);
           return;
@@ -1245,6 +2255,7 @@ export function useMessenger() {
       if (!isCurrentSocket()) return;
 
       wsRef.current = null;
+      audioCall.endAudioCall({ reason: 'ended', announce: false });
       setWsStatus('offline');
       if (event.code === 1008) {
         void refreshAccessToken(user, sessionGeneration);
@@ -1274,6 +2285,16 @@ export function useMessenger() {
         return;
       }
 
+      if (data.type === 'call_rejected') {
+        audioCall.handleCallRejection(data);
+        return;
+      }
+
+      if (CALL_SIGNAL_TYPES.has(data.type)) {
+        await audioCall.handleIncomingCallSignal(data);
+        return;
+      }
+
       if (data.type === "read_receipt_update") {
         if (!isCurrentSocket()) return;
         updateMessageEvents((events) => events.map((eventItem) => (
@@ -1288,8 +2309,24 @@ export function useMessenger() {
         return;
       }
 
+      if (data.type === 'conversation_deleted') {
+        removeConversationFromMemory(data.partner);
+        showNotification('Диалог удалён у обоих участников.', 'info');
+        return;
+      }
+
       if (data.type === 'message_ack') {
         outboundQueueRef.current.delete(data.client_id);
+        const attachmentToDelete = pendingAttachmentDeletesRef.current.get(
+          data.client_id,
+        );
+        pendingAttachmentDeletesRef.current.delete(data.client_id);
+        if (attachmentToDelete) {
+          void removeEncryptedAttachment(
+            attachmentToDelete,
+            sessionGeneration,
+          );
+        }
         updateMessageEvents((events) => events.map((item) => (
           item.clientId === data.client_id
             ? {
@@ -1321,6 +2358,23 @@ export function useMessenger() {
         return;
       }
 
+      if (data.type === 'message_rejected') {
+        outboundQueueRef.current.delete(data.client_id);
+        updateMessageEvents((events) => events.map((item) => (
+          item.clientId === data.client_id
+            ? { ...item, status: 'error' }
+            : item
+        )), user);
+        showNotification(
+          data.code === 'recipient-key-is-not-active' ||
+            data.code === 'sender-key-is-not-active'
+            ? 'Ключ контакта изменился. Сверьте его и отправьте сообщение повторно.'
+            : 'Сервер отклонил E2EE-пакет. Сообщение не отправлено.',
+          'error',
+        );
+        return;
+      }
+
       if (
         Number.isInteger(data.id) &&
         receivedMessageIdsRef.current.has(data.id)
@@ -1330,56 +2384,63 @@ export function useMessenger() {
       }
 
       try {
-        const privateKey = myKeysRef.current.privateKey;
-        if (!privateKey) return;
-
-        let senderName = userCacheRef.current[data.from];
-        if (!senderName) {
-          const profileResponse = await fetch(`/user/${data.from}`);
-          if (!isCurrentSocket()) return;
-
-          if (profileResponse.ok) {
-            const senderProfile = await profileResponse.json();
-            if (!isCurrentSocket()) return;
-            senderName = senderProfile.display_name;
-            setUserCache(prev => ({ ...prev, [data.from]: senderName }));
-          } else {
-            senderName = data.from;
-          }
+        const { privateKey, references } = getPrivateKeyForMessage(
+          data,
+          user,
+          myKeysRef.current.privateKey,
+        );
+        if (!privateKey) {
+          console.warn('[WS] Не найден разблокированный ключ для E2EE-пакета', {
+            messageId: data.id,
+            version: data.version,
+          });
+          return;
         }
 
-        const keyResponse = await fetch(`/user/${data.from}`);
+        const verifiedContact = references
+          ? await resolveV2PacketContactKey(
+            data,
+            user,
+            sessionGeneration,
+          )
+          : await resolveContactKey(
+            data.from,
+            user,
+            sessionGeneration,
+          );
         if (!isCurrentSocket()) return;
+        const senderName = verifiedContact?.profile.display_name || data.from;
+        if (!userCacheRef.current[data.from]) {
+          setUserCache(prev => ({ ...prev, [data.from]: senderName }));
+        }
+        if (verifiedContact?.profile) {
+          rememberUserProfiles([verifiedContact.profile]);
+        }
+        setChatPartners(prev => prev.includes(data.from) ? prev : [...prev, data.from]);
+        setHistoryPartners((current) => (
+          current.includes(data.from) ? current : [...current, data.from]
+        ));
+        if (!verifiedContact || verifiedContact.keyTrust.status === 'changed') {
+          const warningId = `${data.from}:${verifiedContact?.keyFingerprint || ''}`;
+          if (!contactKeyWarningNotifiedRef.current.has(warningId)) {
+            contactKeyWarningNotifiedRef.current.add(warningId);
+            showNotification(
+              'Ключ контакта изменился. Входящие сообщения не расшифровываются до проверки.',
+              'error',
+              'Требуется проверка E2EE-ключа',
+            );
+          }
+          return;
+        }
 
-        const senderData = await keyResponse.json();
-        if (!isCurrentSocket()) return;
-
-        const senderPublicKey = await window.crypto.subtle.importKey(
-          "jwk", senderData.public_key,
-          { name: "ECDH", namedCurve: "P-256" },
-          true, []
-        );
-        const sharedBits = await window.crypto.subtle.deriveBits(
-          { name: "ECDH", public: senderPublicKey },
+        const plaintext = await decryptMessagePacket(
+          data,
           privateKey,
-          256
+          user,
+          verifiedContact.profile,
         );
-        const aesKey = await window.crypto.subtle.importKey(
-          "raw",
-          sharedBits,
-          { name: "AES-GCM", length: 256 },
-          false,
-          ["decrypt"]
-        );
-        const decryptedRaw = await window.crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: base64ToArrayBuffer(data.iv) },
-          aesKey,
-          base64ToArrayBuffer(data.ciphertext)
-        );
-
         if (!isCurrentSocket()) return;
 
-        const plaintext = new TextDecoder().decode(decryptedRaw);
         const createdAt = data.created_at ?? new Date().toISOString();
         const deliveredAt = data.delivered_at ?? new Date().toISOString();
         const incomingEvent = parseMessageEvent(plaintext, {
@@ -1397,10 +2458,6 @@ export function useMessenger() {
         if (Number.isInteger(data.id)) {
           receivedMessageIdsRef.current.add(data.id);
         }
-        setChatPartners(prev => prev.includes(data.from) ? prev : [...prev, data.from]);
-        setHistoryPartners((current) => (
-          current.includes(data.from) ? current : [...current, data.from]
-        ));
         const isActiveConversation = activeChatUserRef.current === data.from;
         const messages = updateMessageEvents(
           (events) => [...events, incomingEvent],
@@ -1450,23 +2507,26 @@ export function useMessenger() {
     sessionGeneration,
   ) {
     const lifecycle = sessionLifecycleRef.current;
-    const privateKey = myKeysRef.current.privateKey;
+    const { privateKey, keyId: senderKeyId } = myKeysRef.current;
 
-    if (!lifecycle.isActive(sessionGeneration) || !privateKey) return false;
+    if (!lifecycle.isActive(sessionGeneration) || !privateKey || !senderKeyId) {
+      return false;
+    }
 
     try {
-      const res = await fetch(`/user/${currentTarget}`);
-      if (!lifecycle.isActive(sessionGeneration)) return false;
-
-      if (!res.ok) {
-        throw new Error(`Не удалось получить пользователя: HTTP ${res.status}`);
+      const verifiedContact = await resolveContactKey(
+        currentTarget,
+        username,
+        sessionGeneration,
+      );
+      if (!lifecycle.isActive(sessionGeneration) || !verifiedContact) return false;
+      if (verifiedContact.keyTrust.status === 'changed') {
+        throw new Error('Ключ получателя изменился и требует повторной проверки');
       }
-
-      const targetData = await res.json();
-      if (!lifecycle.isActive(sessionGeneration)) return false;
-
-      if (!targetData.public_key) {
-        throw new Error("У получателя отсутствует public_key");
+      const targetData = verifiedContact.profile;
+      const recipientKeyId = verifiedContact.keyId;
+      if (!recipientKeyId) {
+        throw new Error('Не найден активный E2EE-ключ получателя');
       }
 
       const targetPublicKey = await window.crypto.subtle.importKey(
@@ -1501,23 +2561,21 @@ export function useMessenger() {
         ciphertext: ciphertextBase64,
         iv: ivBase64,
         time: timeString,
+        version: 2,
+        senderKeyId,
+        recipientKeyId,
       };
       outboundQueueRef.current.set(clientId, packet);
 
       const currentWebSocket = wsRef.current;
       if (currentWebSocket?.readyState === WebSocket.OPEN) {
-        currentWebSocket.send(JSON.stringify({
-          client_id: clientId,
-          to: currentTarget,
-          ciphertext: ciphertextBase64,
-          iv: ivBase64,
-          time: timeString,
-        }));
+        currentWebSocket.send(JSON.stringify(serializeOutboundPacket(packet)));
       }
       return true;
     } catch (error) {
       if (lifecycle.isActive(sessionGeneration)) {
         outboundQueueRef.current.delete(clientId);
+        pendingAttachmentDeletesRef.current.delete(clientId);
         updateMessageEvents((events) => events.map((item) => (
           item.clientId === clientId
             ? { ...item, status: 'error' }
@@ -1525,9 +2583,13 @@ export function useMessenger() {
         )));
         console.error('[sendMessageEvent] Событие не отправлено:', error);
         showNotification(
-          envelope.kind === 'message'
-            ? 'Сообщение не отправлено. Можно повторить безопасно.'
-            : 'Действие с сообщением не отправлено.',
+          error?.message === 'Ключ получателя изменился и требует повторной проверки'
+            ? 'Ключ контакта изменился. Сверьте его в профиле перед отправкой.'
+            : envelope.kind === 'message'
+              ? 'Сообщение не отправлено. Можно повторить безопасно.'
+              : envelope.kind === 'call'
+                ? 'Не удалось сохранить запись об аудиозвонке.'
+              : 'Действие с сообщением не отправлено.',
           'error',
         );
       }
@@ -1570,6 +2632,12 @@ export function useMessenger() {
       },
     );
     updateMessageEvents((events) => [...events, optimisticEvent]);
+    setChatPartners((current) => (
+      current.includes(currentTarget) ? current : [...current, currentTarget]
+    ));
+    setHistoryPartners((current) => (
+      current.includes(currentTarget) ? current : [...current, currentTarget]
+    ));
     void queueMessageEventTransmission(
       envelope.event_id,
       currentTarget,
@@ -1579,15 +2647,68 @@ export function useMessenger() {
     return envelope.event_id;
   }
 
+  function recordCallEvent({
+    callId = null,
+    peer,
+    phase,
+    mediaType = 'audio',
+    durationSeconds = null,
+  }) {
+    const currentTarget = String(peer || '').trim().toLowerCase();
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (
+      !currentTarget ||
+      !lifecycle.isActive(sessionGeneration) ||
+      !myKeysRef.current.privateKey ||
+      !myKeysRef.current.keyId ||
+      isContactKeyVerificationRequired(currentTarget)
+    ) return false;
+
+    try {
+      const eventId = window.crypto.randomUUID();
+      enqueueMessageEvent(
+        currentTarget,
+        createCallEnvelope({
+          eventId,
+          callId,
+          phase,
+          mediaType,
+          durationSeconds,
+        }),
+      );
+      return eventId;
+    } catch (error) {
+      console.warn('[Call] Не удалось подготовить запись о звонке', error);
+      return false;
+    }
+  }
+
+  function isContactKeyVerificationRequired(partnerUsername) {
+    return Boolean(contactKeyWarnings[partnerUsername]);
+  }
+
+  function notifyContactKeyVerificationRequired() {
+    showNotification(
+      'Ключ контакта изменился. Сверьте его в профиле перед отправкой.',
+      'error',
+    );
+  }
+
   function sendMessage(currentTarget, textOverride = null, options = {}) {
     const currentMessage = textOverride ?? message;
     if (!currentTarget || !currentMessage.trim()) return false;
+    if (isContactKeyVerificationRequired(currentTarget)) {
+      notifyContactKeyVerificationRequired();
+      return false;
+    }
 
     const lifecycle = sessionLifecycleRef.current;
     const sessionGeneration = lifecycle.currentGeneration();
     if (
       !lifecycle.isActive(sessionGeneration) ||
-      !myKeysRef.current.privateKey
+      !myKeysRef.current.privateKey ||
+      !myKeysRef.current.keyId
     ) return false;
 
     const eventId = window.crypto.randomUUID();
@@ -1595,10 +2716,244 @@ export function useMessenger() {
       eventId,
       text: currentMessage,
       replyTo: options.replyTo ?? null,
+      forwarded: options.forwarded === true,
     });
     enqueueMessageEvent(currentTarget, envelope);
     setMessage('');
     return eventId;
+  }
+
+  async function sendAttachment(
+    currentTarget,
+    file,
+    caption = '',
+    options = {},
+  ) {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    const accessToken = sessionTokenRef.current;
+    if (
+      !currentTarget ||
+      !file ||
+      attachmentUploadOperationRef.current ||
+      !accessToken ||
+      !myKeysRef.current.privateKey ||
+      !myKeysRef.current.keyId ||
+      !lifecycle.isActive(sessionGeneration)
+    ) return false;
+
+    let verifiedContact;
+    try {
+      verifiedContact = await resolveContactKey(
+        currentTarget,
+        username,
+        sessionGeneration,
+      );
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Attachment] Не удалось проверить ключ получателя', error);
+        showNotification('Не удалось проверить ключ получателя.', 'error');
+      }
+      return false;
+    }
+    if (!lifecycle.isActive(sessionGeneration) || !verifiedContact) return false;
+    if (verifiedContact.keyTrust.status === 'changed') {
+      notifyContactKeyVerificationRequired();
+      return false;
+    }
+
+    const operationId = window.crypto.randomUUID();
+    const attachmentId = window.crypto.randomUUID();
+    attachmentUploadOperationRef.current = operationId;
+    setAttachmentUploading(true);
+    let ciphertext = null;
+    let attachmentUploaded = false;
+    let messageQueued = false;
+
+    try {
+      const encrypted = await encryptAttachmentFile(file, attachmentId);
+      ciphertext = encrypted.ciphertext;
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      const upload = await uploadEncryptedAttachment(
+        accessToken,
+        currentTarget,
+        attachmentId,
+        ciphertext,
+      );
+      attachmentUploaded = true;
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      if (
+        upload.id !== attachmentId ||
+        upload.ciphertext_size !== ciphertext.byteLength
+      ) {
+        throw new Error('Сервер вернул некорректные данные вложения');
+      }
+
+      const eventId = window.crypto.randomUUID();
+      enqueueMessageEvent(
+        currentTarget,
+        createMessageEnvelope({
+          eventId,
+          text: String(caption ?? '').trim(),
+          replyTo: options.replyTo ?? null,
+          attachment: encrypted.metadata,
+          forwarded: options.forwarded === true,
+        }),
+      );
+      messageQueued = true;
+      return eventId;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Attachment] Не удалось отправить вложение', error);
+        showNotification(
+          error?.message || 'Не удалось отправить вложение.',
+          'error',
+        );
+      }
+      return false;
+    } finally {
+      if (attachmentUploaded && !messageQueued) {
+        await deleteEncryptedAttachment(accessToken, attachmentId).catch(
+          (cleanupError) => {
+            console.warn(
+              '[Attachment] Не удалось очистить незавершённую загрузку',
+              cleanupError,
+            );
+          },
+        );
+      }
+      if (ciphertext) new Uint8Array(ciphertext).fill(0);
+      if (attachmentUploadOperationRef.current === operationId) {
+        attachmentUploadOperationRef.current = null;
+        if (lifecycle.isActive(sessionGeneration)) {
+          setAttachmentUploading(false);
+        }
+      }
+    }
+  }
+
+  async function decryptAttachmentToBlob(
+    attachment,
+    { notifyOnError = true } = {},
+  ) {
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    const accessToken = sessionTokenRef.current;
+    if (
+      !attachment?.id ||
+      !accessToken ||
+      !lifecycle.isActive(sessionGeneration)
+    ) return null;
+
+    const operations = attachmentOperationsRef.current;
+    const pending = operations.get(attachment.id);
+    if (pending) {
+      const fields = ['protocol', 'version', 'cipher', 'key', 'iv', 'name', 'type', 'size'];
+      return fields.every((field) => pending.attachment[field] === attachment[field])
+        ? pending.promise
+        : null;
+    }
+
+    const operation = { attachment };
+    operations.set(attachment.id, operation);
+    setAttachmentProcessing((current) => ({
+      ...current,
+      [attachment.id]: true,
+    }));
+    operation.promise = (async () => {
+      let plaintext = null;
+
+      try {
+        const ciphertext = await requestWithSessionRefresh(
+          () => fetchEncryptedAttachment(sessionTokenRef.current, attachment.id),
+          sessionGeneration,
+        );
+        if (!ciphertext || !lifecycle.isActive(sessionGeneration)) return null;
+
+        plaintext = await decryptAttachmentCiphertext(ciphertext, attachment);
+        if (!lifecycle.isActive(sessionGeneration)) return null;
+
+        const blob = new Blob([plaintext], {
+          type: getVoiceAttachmentMimeType(attachment) || attachment.type,
+        });
+        new Uint8Array(plaintext).fill(0);
+        plaintext = null;
+        return blob;
+      } catch (error) {
+        if (notifyOnError && lifecycle.isActive(sessionGeneration)) {
+          console.error('[Attachment] Не удалось расшифровать вложение', error);
+          showNotification(
+            'Не удалось проверить и расшифровать вложение.',
+            'error',
+          );
+        }
+        return null;
+      } finally {
+        if (plaintext) new Uint8Array(plaintext).fill(0);
+        if (operations.get(attachment.id) === operation) operations.delete(attachment.id);
+        if (lifecycle.isActive(sessionGeneration)) {
+          setAttachmentProcessing((current) => {
+            const next = { ...current };
+            delete next[attachment.id];
+            return next;
+          });
+        }
+      }
+    })();
+    return operation.promise;
+  }
+
+  async function downloadAttachment(attachment) {
+    const blob = await decryptAttachmentToBlob(attachment);
+    if (!blob) return false;
+
+    try {
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = sanitizeAttachmentName(attachment.name);
+      link.rel = 'noopener';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      showNotification('Вложение расшифровано и скачано.', 'success');
+      return true;
+    } catch (error) {
+      console.error('[Attachment] Не удалось подготовить скачивание', error);
+      showNotification('Не удалось подготовить скачивание вложения.', 'error');
+      return false;
+    }
+  }
+
+  async function previewAttachment(attachment, options) {
+    if (
+      !isPreviewableImage(attachment) &&
+      !isPlayableVoiceMessage(attachment) &&
+      !isPreviewableVideo(attachment)
+    ) return null;
+    return decryptAttachmentToBlob(attachment, options);
+  }
+
+  async function removeEncryptedAttachment(
+    attachmentId,
+    sessionGeneration,
+  ) {
+    const lifecycle = sessionLifecycleRef.current;
+    const accessToken = sessionTokenRef.current;
+    if (!accessToken || !lifecycle.isActive(sessionGeneration)) return;
+
+    try {
+      await deleteEncryptedAttachment(accessToken, attachmentId);
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.warn(
+          '[Attachment] Не удалось удалить зашифрованный файл после сообщения',
+          error,
+        );
+      }
+    }
   }
 
   function retryMessage(messageId) {
@@ -1609,7 +2964,16 @@ export function useMessenger() {
         item.status === 'error'
       ),
     );
-    if (!failedEvent || failedEvent.from !== username) return;
+    if (
+      !failedEvent ||
+      failedEvent.from !== username ||
+      isContactKeyVerificationRequired(failedEvent.to)
+    ) {
+      if (failedEvent?.to && isContactKeyVerificationRequired(failedEvent.to)) {
+        notifyContactKeyVerificationRequired();
+      }
+      return;
+    }
 
     outboundQueueRef.current.delete(failedEvent.clientId);
     updateMessageEvents((events) => events.map((item) => (
@@ -1624,6 +2988,8 @@ export function useMessenger() {
         eventId: failedEvent.eventId,
         text: failedEvent.text,
         replyTo: failedEvent.replyToId,
+        attachment: failedEvent.attachment,
+        forwarded: failedEvent.forwarded === true,
       }),
       failedEvent.time,
     );
@@ -1638,7 +3004,8 @@ export function useMessenger() {
       target.from !== username ||
       target.deleted ||
       !cleanText ||
-      cleanText === target.text
+      cleanText === target.text ||
+      isContactKeyVerificationRequired(currentTarget)
     ) return false;
 
     enqueueMessageEvent(
@@ -1652,28 +3019,231 @@ export function useMessenger() {
     return true;
   }
 
-  function deleteMessage(currentTarget, messageId) {
+  function deleteMessageForEveryone(currentTarget, messageId) {
     const target = allMessages.find((item) => item.id === messageId);
     if (
       !currentTarget ||
       !target ||
       target.from !== username ||
-      target.deleted
+      target.deleted ||
+      isContactKeyVerificationRequired(currentTarget)
     ) return false;
 
-    enqueueMessageEvent(
+    const eventId = enqueueMessageEvent(
       currentTarget,
       createDeleteEnvelope({
         eventId: window.crypto.randomUUID(),
         targetId: messageId,
       }),
     );
+    if (target.attachment?.id) {
+      pendingAttachmentDeletesRef.current.set(
+        eventId,
+        target.attachment.id,
+      );
+    }
     return true;
+  }
+
+  async function forwardMessage(messageToForward, targetUsername) {
+    if (
+      !messageToForward ||
+      messageToForward.deleted ||
+      !targetUsername ||
+      targetUsername === username ||
+      isContactKeyVerificationRequired(targetUsername)
+    ) return false;
+
+    if (!messageToForward.attachment) {
+      return sendMessage(targetUsername, messageToForward.text || '', {
+        forwarded: true,
+      });
+    }
+
+    const sourceAttachment = messageToForward.attachment;
+    const blob = await decryptAttachmentToBlob(sourceAttachment);
+    if (!blob) return false;
+
+    const file = new File(
+      [blob],
+      sanitizeAttachmentName(sourceAttachment.name),
+      { type: blob.type || sourceAttachment.type },
+    );
+    return sendAttachment(targetUsername, file, messageToForward.text || '', {
+      forwarded: true,
+    });
+  }
+
+  async function deleteMessageForSelf(currentTarget, messageId) {
+    const target = allMessages.find((item) => item.id === messageId);
+    if (!currentTarget || !target || !Number.isInteger(target.serverId)) {
+      return false;
+    }
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    setConversationActions((current) => ({
+      ...current,
+      [`message:${messageId}`]: 'deleting',
+    }));
+    try {
+      const requestDelete = () => hideMessageForSelfRequest(
+        sessionTokenRef.current,
+        target.serverId,
+      );
+      try {
+        await requestDelete();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        await requestDelete();
+      }
+
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+      const messages = updateMessageEvents((events) => events.filter((event) => (
+        event.messageId !== messageId && event.targetId !== messageId
+      )));
+      setUnreadCounts(buildUnreadMessageCounts(messages, username));
+      showNotification('Сообщение удалено только у вас.', 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Messages] Не удалось удалить сообщение у себя', error);
+        showNotification('Не удалось удалить сообщение у вас.', 'error');
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setConversationActions((current) => {
+          const next = { ...current };
+          delete next[`message:${messageId}`];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function clearChatForSelf(partner) {
+    if (!partner) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    setConversationActions((current) => ({
+      ...current,
+      [`chat:${partner}`]: 'clearing',
+    }));
+    try {
+      const requestClear = () => clearConversationForSelfRequest(
+        sessionTokenRef.current,
+        partner,
+      );
+      try {
+        await requestClear();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        await requestClear();
+      }
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      setChatPreferences((current) => {
+        const next = {
+          ...current,
+          [partner]: {
+            ...(current[partner] || {}),
+            partner,
+            clearedAt: new Date().toISOString(),
+          },
+        };
+        chatPreferencesRef.current = next;
+        return next;
+      });
+      removeConversationFromMemory(partner);
+      showNotification('Диалог удалён только у вас.', 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Chat] Не удалось удалить диалог у себя', error);
+        showNotification('Не удалось удалить диалог у вас.', 'error');
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setConversationActions((current) => {
+          const next = { ...current };
+          delete next[`chat:${partner}`];
+          return next;
+        });
+      }
+    }
+  }
+
+  async function deleteChatForBoth(partner) {
+    if (!partner) return false;
+
+    const lifecycle = sessionLifecycleRef.current;
+    const sessionGeneration = lifecycle.currentGeneration();
+    if (!lifecycle.isActive(sessionGeneration)) return false;
+
+    setConversationActions((current) => ({
+      ...current,
+      [`chat:${partner}`]: 'deleting',
+    }));
+    try {
+      const requestDelete = () => deleteConversationForBothRequest(
+        sessionTokenRef.current,
+        partner,
+      );
+      try {
+        await requestDelete();
+      } catch (error) {
+        if (error.status !== 401 || !lifecycle.isActive(sessionGeneration)) {
+          throw error;
+        }
+        await refreshAccessToken(username, sessionGeneration);
+        if (!lifecycle.isActive(sessionGeneration)) return false;
+        await requestDelete();
+      }
+      if (!lifecycle.isActive(sessionGeneration)) return false;
+
+      removeConversationFromMemory(partner);
+      showNotification('Диалог удалён у обоих участников.', 'success');
+      return true;
+    } catch (error) {
+      if (lifecycle.isActive(sessionGeneration)) {
+        console.error('[Chat] Не удалось удалить диалог у обоих', error);
+        showNotification('Не удалось удалить диалог у обоих.', 'error');
+      }
+      return false;
+    } finally {
+      if (lifecycle.isActive(sessionGeneration)) {
+        setConversationActions((current) => {
+          const next = { ...current };
+          delete next[`chat:${partner}`];
+          return next;
+        });
+      }
+    }
   }
 
   function toggleMessageReaction(currentTarget, messageId, emoji) {
     const target = allMessages.find((item) => item.id === messageId);
-    if (!currentTarget || !target || target.deleted) return false;
+    if (
+      !currentTarget ||
+      !target ||
+      target.deleted ||
+      isContactKeyVerificationRequired(currentTarget)
+    ) return false;
     const existingReaction = target.reactions.find(
       (reaction) => reaction.emoji === emoji,
     );
@@ -1691,21 +3261,27 @@ export function useMessenger() {
   }
 
   function clearLocalSession(reason) {
+    audioCall.endAudioCall({ reason: 'ended', announce: false });
     sessionLifecycleRef.current.end();
     closeCurrentWebSocket(
       reason === 'switch-account' ? 'Switching account' : 'Logging out'
     );
 
-    myKeysRef.current = { publicKey: null, privateKey: null };
+    clearInMemoryKeys();
     outboundQueueRef.current.clear();
     deliveryReceiptQueueRef.current.clear();
     receivedMessageIdsRef.current.clear();
     messageEventsRef.current = [];
     messageEventQueueRef.current.reset();
+    attachmentUploadOperationRef.current = null;
+    attachmentOperationsRef.current.clear();
+    pendingAttachmentDeletesRef.current.clear();
+    contactKeyWarningNotifiedRef.current.clear();
     historyBeforeIdRef.current = null;
     historyLoadingRef.current = false;
     chatPreferencesRef.current = {};
     userCacheRef.current = {};
+    userProfilesRef.current = {};
     inFlightFetchesRef.current.clear();
     sessionRefreshPromiseRef.current = null;
 
@@ -1731,6 +3307,7 @@ export function useMessenger() {
     setDisplayName('');
     setEmail('');
     setBio(DEFAULT_BIO);
+    setAvatarUrl('');
     setPassword('');
     setConfirmPassword('');
     setAllMessages([]);
@@ -1740,17 +3317,30 @@ export function useMessenger() {
     setHistoryPartners([]);
     setHistoryLoading(false);
     setHasOlderMessages(false);
+    setAttachmentUploading(false);
+    setAttachmentProcessing({});
     setChatPartners([]);
     setUserCache({});
+    setUserProfiles({});
     setActiveChatUser('');
     setMessage('');
     setWsStatus('offline');
     setIsProfileOpen(false);
     setViewingPartnerProfile(null);
+    setContactKeyWarnings({});
     setSearchQuery('');
     setSearchResults([]);
+    setContacts([]);
+    setContactsLoading(false);
+    setContactActions({});
+    setPublicChannels([]);
+    setMyChannels([]);
+    setChannelsLoading(false);
+    setChannelActions({});
+    setConversationActions({});
     setSessions([]);
     setSessionsLoading(false);
+    setE2EEKey(null);
     setToasts([]);
   }
 
@@ -1793,6 +3383,7 @@ export function useMessenger() {
     displayName, setDisplayName,
     email, setEmail,
     bio, setBio,
+    avatarUrl,
     password, setPassword,
     confirmPassword, setConfirmPassword,
     isLoggedIn,
@@ -1800,6 +3391,7 @@ export function useMessenger() {
     activeChatUser, setActiveChatUser,
     chatPartners, setChatPartners,
     userCache,
+    userProfiles,
     message, setMessage,
     allMessages,
     unreadCounts,
@@ -1808,17 +3400,45 @@ export function useMessenger() {
     historyPartners,
     historyLoading,
     hasOlderMessages,
+    attachmentUploading,
+    attachmentProcessing,
     loadOlderMessages,
     wsStatus,
     isProfileOpen, setIsProfileOpen,
     searchQuery, setSearchQuery,
     searchResults,
+    contacts, contactsLoading, contactActions,
+    publicChannels, myChannels, channelsLoading, channelActions,
+    loadPublicChannels, loadMyChannels, createChannel,
+    subscribeToChannel, unsubscribeFromChannel,
+    loadChannelPosts, loadChannelPostImage, publishChannelPost, toggleChannelPostReaction,
+    conversationActions,
+    loadContacts, addContact, removeContact,
     sessions, sessionsLoading, loadSessions, revokeDeviceSession,
+    revokeOtherDeviceSessions,
+    e2eeKey, rotateE2EEKey,
     viewingPartnerProfile, setViewingPartnerProfile,
+    contactKeyWarnings,
+    audioCall: audioCall.call,
+    remoteAudioStream: audioCall.remoteStream,
+    localCallStream: audioCall.localStream,
+    startAudioCall: audioCall.startAudioCall,
+    startVideoCall: audioCall.startVideoCall,
+    acceptAudioCall: audioCall.acceptAudioCall,
+    declineAudioCall: audioCall.declineAudioCall,
+    endAudioCall: audioCall.endAudioCall,
+    toggleCallMicrophone: audioCall.toggleMicrophone,
+    shareCallScreen: audioCall.shareScreen,
+    stopCallScreenShare: audioCall.stopScreenShare,
     toasts, showNotification, dismissToast, // Выводим управление пушами наружу
-    handleAuth, sendMessage, retryMessage, editMessage, deleteMessage,
+    handleAuth, sendMessage, sendAttachment, downloadAttachment,
+    previewAttachment,
+    retryMessage, editMessage,
+    deleteMessageForSelf, deleteMessageForEveryone,
+    clearChatForSelf, deleteChatForBoth,
+    forwardMessage,
     toggleMessageReaction, sendReadReceipt, logout, switchAccount,
-    changeProfileData, saveChatPreference, tryStartChat,
-    fetchAndCacheUser, inspectPartnerProfile
+    changeProfileData, changeAvatar, saveChatPreference, tryStartChat,
+    fetchAndCacheUser, inspectPartnerProfile, verifyPartnerKey
   };
 }

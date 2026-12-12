@@ -1,0 +1,216 @@
+.call-history-panel {
+  width: 100%;
+  container-type: inline-size;
+  min-width: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 42px max(clamp(24px, 5vw, 76px), calc((100% - 1120px) / 2));
+}
+
+.call-history-panel__header > span {
+  color: #747cbd;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.call-history-panel__header h1 {
+  margin: 6px 0 7px;
+  color: var(--color-text);
+  font-size: clamp(30px, 4vw, 42px);
+  letter-spacing: -0.045em;
+}
+
+.call-history-panel__header p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+}
+
+.call-history-panel__list {
+  display: grid;
+  gap: 8px;
+  margin-top: 32px;
+}
+
+.call-history-panel__row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid rgba(20, 20, 22, 0.08);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--color-surface) 75%, transparent);
+  box-shadow: 0 8px 28px rgba(20, 20, 22, 0.025);
+}
+
+.call-history-panel__profile-target {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.call-history-panel__profile-target:hover strong {
+  text-decoration: underline;
+}
+
+.call-history-panel__profile-target:focus-visible,
+.call-history-panel__actions button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.call-history-panel__identity,
+.call-history-panel__details {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.call-history-panel__identity strong,
+.call-history-panel__identity span,
+.call-history-panel__details span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-history-panel__identity strong {
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+.call-history-panel__identity span,
+.call-history-panel__details span {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.call-history-panel__kind {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-text) !important;
+  font-weight: 650;
+}
+
+.call-history-panel__kind svg {
+  color: #5d68c9;
+}
+
+.call-history-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.call-history-panel__actions button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: #eceeff;
+  color: #505cbd;
+  cursor: pointer;
+}
+
+.call-history-panel__actions button:first-child {
+  background: #222327;
+  color: #fff;
+}
+
+.call-history-panel__actions button:hover:not(:disabled) {
+  background: #dde1ff;
+}
+
+.call-history-panel__actions button:first-child:hover {
+  background: #35363b;
+}
+
+.call-history-panel__actions button:disabled {
+  cursor: wait;
+  opacity: 0.56;
+}
+
+.call-history-panel__spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: call-history-spin 0.7s linear infinite;
+}
+
+.call-history-panel__empty {
+  display: grid;
+  justify-items: center;
+  max-width: 540px;
+  gap: 9px;
+  margin-top: 32px;
+  padding: 56px 24px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: 19px;
+  background: color-mix(in srgb, var(--color-surface) 42%, transparent);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.call-history-panel__empty strong {
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+.call-history-panel__empty p {
+  max-width: 340px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+@keyframes call-history-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 760px) {
+  .call-history-panel {
+    padding: 28px 20px;
+  }
+}
+
+@container (min-width: 900px) {
+  .call-history-panel__list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@container (width < 620px) or (width >= 900px) {
+  .call-history-panel__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+
+  .call-history-panel__details {
+    grid-column: 1;
+  }
+
+  .call-history-panel__actions {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}

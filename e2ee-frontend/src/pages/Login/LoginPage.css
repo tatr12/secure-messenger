@@ -16,8 +16,8 @@
 
     linear-gradient(
       180deg,
-      #f8f8f9 0%,
-      #eeeeef 100%
+      var(--color-bg-soft) 0%,
+      var(--color-bg) 100%
     );
 }
 
@@ -39,7 +39,7 @@ font-weight:800;
 
 letter-spacing:.08em;
 
-color:#111;
+color:var(--color-text);
 
 margin-bottom:12px;
 
@@ -96,7 +96,7 @@ transition:.2s;
 
 .login-switch:hover{
 
-color:#111;
+color:var(--color-text);
 
 }
 
@@ -110,9 +110,9 @@ font-size:19px;
 
 border-radius:18px;
 
-border:1px solid #d8d8dc;
+border:1px solid var(--color-border);
 
-background:#f9f9fa;
+background:var(--color-surface-soft);
 
 transition:.2s;
 
@@ -120,9 +120,9 @@ transition:.2s;
 
 .ui-input:focus{
 
-border-color:#111;
+border-color:var(--color-text);
 
-background:white;
+background:var(--color-surface);
 
 box-shadow:
 0 0 0 5px rgba(0,0,0,.05);

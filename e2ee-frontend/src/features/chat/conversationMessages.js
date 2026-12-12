@@ -1,7 +1,14 @@
+import {
+  isPlayableVoiceMessage,
+  isPreviewableImage,
+  isPreviewableVideo,
+} from '../../attachmentPresentation.js';
+
 export function getConversationMessages(messages, currentUsername, partnerUsername) {
   if (!currentUsername || !partnerUsername) return [];
 
   return messages.filter((message) => {
+    if (message.deleted) return false;
     const isOutgoing =
       message.from === currentUsername && message.to === partnerUsername;
     const isIncoming =
@@ -16,7 +23,10 @@ export function searchConversationMessages(messages, query) {
 
   return messages.filter((message) => {
     const text = message.text ?? message.content ?? '';
-    return text.toLocaleLowerCase('ru-RU').includes(normalizedQuery);
+    const attachmentName = message.attachment?.name ?? '';
+    return `${text} ${attachmentName}`
+      .toLocaleLowerCase('ru-RU')
+      .includes(normalizedQuery);
   });
 }
 
@@ -52,6 +62,7 @@ export function buildChatSummaries(
   );
 
   messages.forEach((message, index) => {
+    if (message.deleted) return;
     const partner = getPartnerUsername(message, currentUsername);
     if (!partner) return;
 
@@ -111,10 +122,20 @@ export function filterChatSummaries(summaries, filter) {
 
 export function getChatPreview(message, currentUsername, hasHistory = false) {
   if (!message) return hasHistory ? 'История доступна' : 'Начать диалог';
-  if (message.deleted) return 'Сообщение удалено';
 
   const text = String(message.text ?? message.content ?? '').trim();
-  const preview = text || 'Зашифрованное сообщение';
+  const attachmentLabel = message.attachment
+    ? isPlayableVoiceMessage(message.attachment)
+      ? 'Голосовое сообщение'
+      : `${
+        isPreviewableImage(message.attachment)
+          ? 'Изображение'
+          : isPreviewableVideo(message.attachment)
+            ? 'Видео'
+            : 'Файл'
+      }: ${message.attachment.name}`
+    : '';
+  const preview = text || attachmentLabel || 'Зашифрованное сообщение';
   if (message.from !== currentUsername) return preview;
   if (message.status === 'error') return `Не отправлено: ${preview}`;
   return `Вы: ${preview}`;

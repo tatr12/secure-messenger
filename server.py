@@ -1,14 +1,28 @@
 import asyncio
 import json
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from contextlib import asynccontextmanager
+from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
+from sqlalchemy import text
 
 from app.config import settings
 from app.database import engine, Base, redis_mgr
 from app.services import socket_manager
-from app.routers import auth, chat_preferences, websocket
+from app.routers import (
+    attachments,
+    auth,
+    chat_preferences,
+    channels,
+    contacts,
+    messages,
+    websocket,
+)
+
+logger = logging.getLogger(__name__)
 
 
 # Фоновый слушатель Pub/Sub Redis (перенесен в глобальный цикл)
@@ -34,18 +48,21 @@ async def lifespan(app: FastAPI):
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
-            print("🤖 [SYSTEM] Успешное подключение к PostgreSQL!")
+            logger.info("PostgreSQL connection established")
             break
         except Exception:
             retries -= 1
-            print(f"⏳ [SYSTEM] База данных еще не готова... Попыток: {retries}")
+            logger.warning(
+                "PostgreSQL is not ready; retries remaining=%d",
+                retries,
+            )
             await asyncio.sleep(2)
 
     # Запуск Redis
     redis_mgr.connect()
     pubsub_task = asyncio.create_task(redis_mgr.subscribe_and_route())
 
-    print("🤖 [SYSTEM] Архитектура бэкенда успешно развернута.")
+    logger.info("Backend startup complete")
     yield
     pubsub_task.cancel()
 
@@ -60,6 +77,26 @@ async def health_check():
     return {"status": "ok"}
 
 
+async def _dependencies_ready() -> bool:
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+        if redis_mgr.client is None:
+            return False
+        await redis_mgr.client.ping()
+        return True
+    except Exception:
+        logger.warning("Readiness check failed", exc_info=True)
+        return False
+
+
+@app.get("/health/ready")
+async def readiness_check():
+    if await _dependencies_ready():
+        return {"status": "ready"}
+    return JSONResponse(status_code=503, content={"status": "not_ready"})
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -70,7 +107,11 @@ app.add_middleware(
 
 # Подключаем наши чистые роутеры
 app.include_router(auth.router)
+app.include_router(attachments.router)
 app.include_router(chat_preferences.router)
+app.include_router(channels.router)
+app.include_router(contacts.router)
+app.include_router(messages.router)
 app.include_router(websocket.router)
 
 if __name__ == "__main__":

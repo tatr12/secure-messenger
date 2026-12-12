@@ -41,10 +41,7 @@ class ConnectionManager:
             except Exception:
                 logger.info("Previous WebSocket was already closed")
 
-        print(
-            f"[SOCKET CONNECT] user={username} active={list(self.active_connections.keys())}",
-            flush=True,
-        )
+        logger.debug("WebSocket connection accepted")
 
     def disconnect(
         self,
@@ -62,16 +59,13 @@ class ConnectionManager:
             return
 
         if websocket is not None and current_websocket is not websocket:
-            logger.info(
-                f"[SocketManager] Старое соединение {username} закрыто, "
-                "текущее соединение оставлено активным"
-            )
+            logger.debug("Stale WebSocket disconnect ignored")
             return
 
         del user_connections[connection_id]
         if not user_connections:
             del self.active_connections[username]
-        logger.info(f"[SocketManager] Соединение {username}/{connection_id} удалено")
+        logger.debug("WebSocket connection removed")
 
     def has_connections(self, username: str) -> bool:
         return bool(self.active_connections.get(username))
@@ -83,21 +77,21 @@ class ConnectionManager:
             if websocket is None:
                 continue
 
+            if not user_connections:
+                del self.active_connections[username]
             disconnected_users.append(username)
             try:
                 await websocket.close(code=1008, reason="Session revoked")
             except Exception:
                 logger.info("Revoked WebSocket was already closed")
 
-            if not user_connections:
-                del self.active_connections[username]
-
         return disconnected_users
 
     async def send_personal_message(self, message: dict, username: str):
         user_connections = self.active_connections.get(username, {})
-        logger.info(
-            f"[SocketManager] Trying to send message to {username}, connected users: {list(self.active_connections.keys())}, connections={len(user_connections)}"
+        logger.debug(
+            "Delivering WebSocket packet to %d connection(s)",
+            len(user_connections),
         )
         if user_connections:
             delivered = False
@@ -106,22 +100,20 @@ class ConnectionManager:
                 try:
                     await websocket.send_json(message)
                     delivered = True
-                except Exception as error:
-                    logger.error(f"Ошибка отправки {username}: {error}")
+                except Exception:
+                    logger.warning("WebSocket delivery failed", exc_info=True)
                     failed_connections.append((connection_id, websocket))
 
             for connection_id, websocket in failed_connections:
                 self.disconnect(username, connection_id, websocket)
 
             if delivered:
-                logger.info(f"[SocketManager] Message sent to {username}")
+                logger.debug("WebSocket packet delivered")
         else:
-            logger.warning(
-                f"[SocketManager] User {username} not in active connections!"
-            )
+            logger.debug("No active WebSocket connection for message recipient")
 
 
-async def generate_verification_token() -> str:
+def generate_verification_token() -> str:
     """Generate a secure random verification token."""
     return secrets.token_urlsafe(32)
 
@@ -152,25 +144,27 @@ async def send_verification_email(to_email: str, token: str):
     sender = aiosmtplib.SMTP(
         hostname=settings.SMTP_HOST,
         port=settings.SMTP_PORT,
+        timeout=10,
     )
-    await sender.connect()
-    await sender.send_message(msg)
-    await sender.close()
+    try:
+        await sender.connect()
+        await sender.send_message(msg)
+    finally:
+        sender.close()
 
 
-async def store_verification_token(token: str, username: str, email: str):
+async def store_verification_token(token: str, username: str, email: str, user_id: int):
     """Store verification token in Redis with 15 minute TTL."""
-    data = json.dumps({"username": username, "email": email})
+    data = json.dumps({"username": username, "email": email, "user_id": user_id})
     # Используем наш прямой redis_client вместо фантомного redis_mgr.client
     await redis_client.set(f"verify:{token}", data, ex=900)  # 15 min TTL
 
 
 async def verify_token(token: str) -> dict | None:
-    """Verify token and return user data if valid."""
+    """Return user data while the token is valid, including on retries."""
     data = await redis_client.get(f"verify:{token}")
     if not data:
         return None
-    await redis_client.delete(f"verify:{token}")
     return json.loads(data)
 
 

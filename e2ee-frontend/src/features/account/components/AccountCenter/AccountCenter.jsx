@@ -1,13 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
   MonitorSmartphone,
   Pencil,
   Settings,
   ShieldCheck,
+  Upload,
   UserRound,
   X,
 } from 'lucide-react';
+
+import {
+  formatPublicKeyFingerprint,
+  getPublicKeyFingerprint,
+} from '../../../../crypto';
+import { isSafeAvatarDataUrl } from '../../../../avatarImage';
+import AvatarPreviewDialog from '../../../../ui/AvatarPreviewDialog/AvatarPreviewDialog';
+import UserAvatar from '../../../../ui/UserAvatar/UserAvatar';
+
+import { readThemePreference, saveThemePreference } from '../../../../themePreference';
 
 import './AccountCenter.css';
 
@@ -26,6 +37,11 @@ const viewDetails = {
     eyebrow: 'Безопасность',
     title: 'Устройства и сессии',
     description: 'Устройства, на которых выполнен вход в VØIDEN',
+  },
+  security: {
+    eyebrow: 'Безопасность',
+    title: 'Шифрование',
+    description: 'Управление ключом E2EE этого аккаунта',
   },
 };
 
@@ -73,14 +89,29 @@ export default function AccountCenter({
   onClose,
   onLoadSessions,
   onRevokeSession,
+  onRevokeOtherSessions,
   onSaveProfile,
+  onChangeAvatar,
+  e2eeKey = null,
+  onRotateE2EEKey,
 }) {
+  const [theme, setTheme] = useState(readThemePreference);
   const [activeView, setActiveView] = useState(initialView);
   const [draftName, setDraftName] = useState(profile.displayName || '');
   const [draftBio, setDraftBio] = useState(profile.bio || '');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
   const [revokingSessionId, setRevokingSessionId] = useState(null);
+  const [confirmRevokeOthers, setConfirmRevokeOthers] = useState(false);
+  const [revokingOthers, setRevokingOthers] = useState(false);
+  const [keyFingerprint, setKeyFingerprint] = useState(null);
+  const [rotationPassword, setRotationPassword] = useState('');
+  const [confirmRotation, setConfirmRotation] = useState(false);
+  const [rotatingKey, setRotatingKey] = useState(false);
+  const [avatarPreviewOpen, setAvatarPreviewOpen] = useState(false);
+  const avatarInputRef = useRef(null);
   const details = viewDetails[activeView];
+  const hasOtherSessions = sessions.some((session) => !session.current);
 
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -90,6 +121,25 @@ export default function AccountCenter({
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    let active = true;
+    const fingerprintRequest = e2eeKey?.publicKey
+      ? getPublicKeyFingerprint(e2eeKey.publicKey)
+      : Promise.resolve(null);
+
+    void fingerprintRequest
+      .then((fingerprint) => {
+        if (active) setKeyFingerprint(fingerprint);
+      })
+      .catch(() => {
+        if (active) setKeyFingerprint(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [e2eeKey]);
 
   const openView = (view) => {
     setActiveView(view);
@@ -109,6 +159,20 @@ export default function AccountCenter({
     }
   };
 
+  const handleAvatarChange = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || savingAvatar || !onChangeAvatar) return;
+    setSavingAvatar(true);
+    try {
+      await onChangeAvatar(file);
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
+
+  const hasAvatar = isSafeAvatarDataUrl(profile.avatarUrl);
+
   const handleSessionRevoke = async (sessionId) => {
     if (revokingSessionId) return;
 
@@ -117,6 +181,34 @@ export default function AccountCenter({
       await onRevokeSession(sessionId);
     } finally {
       setRevokingSessionId(null);
+    }
+  };
+
+  const handleRevokeOthers = async () => {
+    if (revokingOthers) return;
+
+    setRevokingOthers(true);
+    try {
+      const revoked = await onRevokeOtherSessions();
+      if (revoked) setConfirmRevokeOthers(false);
+    } finally {
+      setRevokingOthers(false);
+    }
+  };
+
+  const handleKeyRotation = async (event) => {
+    event.preventDefault();
+    if (!rotationPassword || rotatingKey || !onRotateE2EEKey) return;
+
+    setRotatingKey(true);
+    try {
+      const rotated = await onRotateE2EEKey(rotationPassword);
+      if (rotated) {
+        setConfirmRotation(false);
+      }
+    } finally {
+      setRotationPassword('');
+      setRotatingKey(false);
     }
   };
 
@@ -156,6 +248,14 @@ export default function AccountCenter({
               <MonitorSmartphone size={18} />
               Сессии
             </button>
+            <button
+              className={activeView === 'security' ? 'is-active' : ''}
+              type="button"
+              onClick={() => openView('security')}
+            >
+              <ShieldCheck size={18} />
+              Шифрование
+            </button>
           </nav>
         </aside>
 
@@ -179,9 +279,22 @@ export default function AccountCenter({
           {activeView === 'profile' && (
             <div className="account-profile">
               <div className="account-profile__hero">
-                <div className="account-profile__avatar">
-                  {profile.displayName?.[0] || profile.username?.[0] || 'V'}
-                </div>
+                <button
+                  className="account-profile__avatar"
+                  type="button"
+                  disabled={!hasAvatar}
+                  title={hasAvatar ? 'Открыть фото профиля' : undefined}
+                  onClick={() => setAvatarPreviewOpen(true)}
+                >
+                  <UserAvatar
+                    avatarUrl={profile.avatarUrl}
+                    displayName={profile.displayName}
+                    username={profile.username}
+                    online
+                    size="lg"
+                    shape="rounded"
+                  />
+                </button>
                 <div>
                   <h3>{profile.displayName || profile.username}</h3>
                   <p>@{profile.username}</p>
@@ -215,6 +328,20 @@ export default function AccountCenter({
 
           {activeView === 'settings' && (
             <form className="account-settings" onSubmit={handleProfileSubmit}>
+              <section className="account-settings__section">
+                <label className="account-settings__theme">
+                  <strong>Тема оформления</strong>
+                  <select value={theme} onChange={(event) => {
+                    const preference = event.target.value;
+                    setTheme(preference);
+                    saveThemePreference(preference);
+                  }}>
+                    <option value="light">Светлая</option>
+                    <option value="dark">Тёмная</option>
+                    <option value="system">Как на устройстве</option>
+                  </select>
+                </label>
+              </section>
               <div className="account-settings__section">
                 <div className="account-settings__section-heading">
                   <div className="account-settings__icon">
@@ -223,6 +350,44 @@ export default function AccountCenter({
                   <div>
                     <h3>Публичный профиль</h3>
                     <p>Эти данные видят ваши собеседники</p>
+                  </div>
+                </div>
+
+                <div className="account-settings__avatar-control">
+                  <button
+                    className="account-settings__avatar-preview"
+                    type="button"
+                    disabled={!hasAvatar}
+                    title={hasAvatar ? 'Открыть фото профиля' : undefined}
+                    onClick={() => setAvatarPreviewOpen(true)}
+                  >
+                    <UserAvatar
+                      avatarUrl={profile.avatarUrl}
+                      displayName={profile.displayName}
+                      username={profile.username}
+                      size="sm"
+                      shape="rounded"
+                    />
+                  </button>
+                  <div>
+                    <strong>Фото профиля</strong>
+                    <p>Выберите изображение из галереи. Оно будет уменьшено перед загрузкой.</p>
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      hidden
+                      onChange={handleAvatarChange}
+                    />
+                    <button
+                      className="account-settings__avatar-button"
+                      type="button"
+                      disabled={savingAvatar}
+                      onClick={() => avatarInputRef.current?.click()}
+                    >
+                      <Upload size={15} />
+                      {savingAvatar ? 'Сохраняем…' : 'Выбрать фото'}
+                    </button>
                   </div>
                 </div>
 
@@ -261,14 +426,14 @@ export default function AccountCenter({
               <button
                 className="account-settings__security"
                 type="button"
-                onClick={() => openView('sessions')}
+                onClick={() => openView('security')}
               >
                 <span className="account-settings__icon">
                   <ShieldCheck size={18} />
                 </span>
                 <span>
                   <strong>Безопасность аккаунта</strong>
-                  <small>Активные устройства и завершение сессий</small>
+                  <small>Ключ E2EE, устройства и завершение сессий</small>
                 </span>
                 <ChevronRight size={18} />
               </button>
@@ -316,10 +481,162 @@ export default function AccountCenter({
                     )}
                   </article>
                 ))}
+
+              {!sessionsLoading && hasOtherSessions && (
+                <section className="account-sessions__security-action">
+                  <div>
+                    <strong>Завершить другие сессии</strong>
+                    <p>Вы останетесь в VØIDEN на этом устройстве.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRevokeOthers(true)}
+                  >
+                    Завершить все
+                  </button>
+                </section>
+              )}
+            </div>
+          )}
+
+          {activeView === 'security' && (
+            <div className="account-security">
+              <section className="account-security__key-card">
+                <div className="account-settings__section-heading">
+                  <div className="account-settings__icon">
+                    <ShieldCheck size={18} />
+                  </div>
+                  <div>
+                    <h3>Активный E2EE-ключ</h3>
+                    <p>Им шифруются новые сообщения этого аккаунта</p>
+                  </div>
+                </div>
+
+                {e2eeKey ? (
+                  <dl className="account-security__key-details">
+                    <div>
+                      <dt>Статус</dt>
+                      <dd><span className="account-security__status">Активен</span></dd>
+                    </div>
+                    <div>
+                      <dt>Идентификатор</dt>
+                      <dd><code>{e2eeKey.keyId}</code></dd>
+                    </div>
+                    <div>
+                      <dt>Отпечаток</dt>
+                      <dd>
+                        <code>
+                          {keyFingerprint
+                            ? formatPublicKeyFingerprint(keyFingerprint)
+                            : 'Проверяем…'}
+                        </code>
+                      </dd>
+                    </div>
+                  </dl>
+                ) : (
+                  <p className="account-security__unavailable">
+                    Данные активного ключа пока недоступны. Перезайдите в аккаунт,
+                    прежде чем менять ключ шифрования.
+                  </p>
+                )}
+              </section>
+
+              <section className="account-security__rotation">
+                <div>
+                  <strong>Обновить ключ шифрования</strong>
+                  <p>
+                    VØIDEN создаст новый ключ на этом устройстве. Предыдущий
+                    ключ останется для расшифровки истории, а новые сообщения
+                    будут использовать новый.
+                  </p>
+                </div>
+
+                {!confirmRotation ? (
+                  <button
+                    type="button"
+                    disabled={!e2eeKey || !onRotateE2EEKey}
+                    onClick={() => setConfirmRotation(true)}
+                  >
+                    Обновить ключ
+                  </button>
+                ) : (
+                  <form onSubmit={handleKeyRotation}>
+                    <label>
+                      Подтвердите пароль аккаунта
+                      <input
+                        type="password"
+                        value={rotationPassword}
+                        onChange={(event) => setRotationPassword(event.target.value)}
+                        autoComplete="current-password"
+                        minLength={8}
+                        disabled={rotatingKey}
+                        required
+                      />
+                    </label>
+                    <p className="account-security__notice">
+                      Это не меняет пароль и не завершает другие сессии.
+                    </p>
+                    <div className="account-security__rotation-actions">
+                      <button
+                        type="button"
+                        disabled={rotatingKey}
+                        onClick={() => {
+                          setRotationPassword('');
+                          setConfirmRotation(false);
+                        }}
+                      >
+                        Отмена
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={rotationPassword.length < 8 || rotatingKey}
+                      >
+                        {rotatingKey ? 'Обновление…' : 'Подтвердить и обновить'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </section>
+            </div>
+          )}
+
+          {confirmRevokeOthers && (
+            <div className="account-session-confirm" role="alertdialog">
+              <div>
+                <strong>Завершить все другие сессии?</strong>
+                <p>
+                  На других устройствах потребуется войти в аккаунт снова.
+                </p>
+              </div>
+              <div className="account-session-confirm__actions">
+                <button
+                  type="button"
+                  onClick={() => setConfirmRevokeOthers(false)}
+                  disabled={revokingOthers}
+                >
+                  Отмена
+                </button>
+                <button
+                  className="account-session-confirm__danger"
+                  type="button"
+                  onClick={handleRevokeOthers}
+                  disabled={revokingOthers}
+                >
+                  {revokingOthers ? 'Завершение…' : 'Завершить все'}
+                </button>
+              </div>
             </div>
           )}
         </div>
       </section>
+      {avatarPreviewOpen && (
+        <AvatarPreviewDialog
+          avatarUrl={profile.avatarUrl}
+          displayName={profile.displayName}
+          username={profile.username}
+          onClose={() => setAvatarPreviewOpen(false)}
+        />
+      )}
     </div>
   );
 }

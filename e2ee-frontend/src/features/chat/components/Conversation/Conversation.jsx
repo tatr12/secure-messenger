@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { AlertTriangle, Search, ShieldCheck, X } from 'lucide-react';
 import {
   getConversationMessages,
   searchConversationMessages,
 } from '../../conversationMessages';
 import Composer from '../Composer/Composer';
+import ForwardDialog from '../ForwardDialog/ForwardDialog';
+import MediaGallery from '../MediaGallery/MediaGallery';
 import MessageList from '../MessageList/MessageList';
 import TopBar from '../TopBar/TopBar';
+
+import ConversationDetails from './ConversationDetails';
 
 import './Conversation.css';
 
@@ -14,10 +18,15 @@ export default function Conversation({
   messages = [],
   activeChatUser,
   activeChatDisplayName,
+  activeChatProfile = null,
   sendMessage,
+  sendAttachment,
+  attachmentUploading,
+  attachmentProcessing,
   username,
   onOpenProfile,
-  onUnavailableAction,
+  onStartAudioCall,
+  onStartVideoCall,
   onRetryMessage,
   hasOlderMessages,
   historyLoading,
@@ -27,13 +36,31 @@ export default function Conversation({
   onTogglePin,
   onToggleMute,
   onToggleArchive,
+  onClearChat,
+  onDeleteChatForBoth,
+  chatDeleting,
   onEditMessage,
   onDeleteMessage,
+  onDeleteMessageForSelf,
+  onForwardMessage,
   onToggleReaction,
+  onDownloadAttachment,
+  onPreviewAttachment,
+  chatPartners,
+  contacts,
+  userCache,
+  userProfiles,
+  historyPartners,
+  messageActions,
+  contactKeyWarning = null,
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [messageSearch, setMessageSearch] = useState('');
   const [composerContext, setComposerContext] = useState(null);
+  const [forwardCandidate, setForwardCandidate] = useState(null);
+  const [galleryCategory, setGalleryCategory] = useState(null);
+  const [detailsOpen, setDetailsOpen] = useState(true);
+  const [replyFocusId, setReplyFocusId] = useState(null);
   const conversationMessages = useMemo(
     () => getConversationMessages(messages, username, activeChatUser),
     [activeChatUser, messages, username],
@@ -42,24 +69,29 @@ export default function Conversation({
     () => searchConversationMessages(conversationMessages, messageSearch),
     [conversationMessages, messageSearch],
   );
+  const keyVerificationRequired = Boolean(contactKeyWarning);
 
   const toggleSearch = () => {
     if (searchOpen) setMessageSearch('');
     setSearchOpen(!searchOpen);
   };
 
-  const submitComposer = (text) => {
+  const submitComposer = async (text, { file } = {}) => {
+    if (keyVerificationRequired) return false;
     if (composerContext?.mode === 'edit') {
       const saved = onEditMessage?.(composerContext.message.id, text);
       if (saved !== false) setComposerContext(null);
       return saved;
     }
 
-    const sent = sendMessage(text, {
+    const options = {
       replyTo: composerContext?.mode === 'reply'
         ? composerContext.message.id
         : null,
-    });
+    };
+    const sent = file
+      ? await sendAttachment(file, text, options)
+      : sendMessage(text, options);
     if (sent !== false) setComposerContext(null);
     return sent;
   };
@@ -70,16 +102,25 @@ export default function Conversation({
         <TopBar
           displayName={activeChatDisplayName}
           username={activeChatUser}
+          avatarUrl={activeChatProfile?.avatar_url}
+          status={activeChatProfile?.is_online ? 'В сети' : 'Не в сети'}
+          online={activeChatProfile?.is_online === true}
           searchOpen={searchOpen}
           onToggleSearch={toggleSearch}
-          onAudioCall={() => onUnavailableAction('Аудиозвонки')}
-          onVideoCall={() => onUnavailableAction('Видеозвонки')}
+          onAudioCall={onStartAudioCall}
+          onVideoCall={onStartVideoCall}
           onOpenProfile={onOpenProfile}
+          onOpenMedia={() => setGalleryCategory('all')}
+          detailsOpen={detailsOpen}
+          onToggleDetails={() => setDetailsOpen(!detailsOpen)}
           chatPreference={chatPreference}
           preferenceSaving={preferenceSaving}
           onTogglePin={onTogglePin}
           onToggleMute={onToggleMute}
           onToggleArchive={onToggleArchive}
+          onClearChat={onClearChat}
+          onDeleteChatForBoth={onDeleteChatForBoth}
+          chatDeleting={chatDeleting}
         />
 
         {searchOpen && (
@@ -106,11 +147,30 @@ export default function Conversation({
             </button>
           </label>
         )}
+
+        {keyVerificationRequired && (
+          <section className="conversation__key-warning" role="alert">
+            <AlertTriangle size={19} />
+            <div>
+              <strong>Ключ контакта изменился</strong>
+              <span>
+                Входящие сообщения не расшифровываются, а новые сообщения
+                приостановлены до сверки нового отпечатка.
+              </span>
+            </div>
+            <button type="button" onClick={onOpenProfile}>
+              <ShieldCheck size={16} />
+              Сверить ключ
+            </button>
+          </section>
+        )}
       </div>
 
       <MessageList
         messages={visibleMessages}
         username={username}
+        partnerProfile={activeChatProfile}
+        partnerName={activeChatDisplayName}
         highlightQuery={messageSearch}
         emptyMessage={
           messageSearch.trim() ? 'Совпадений не найдено' : 'Нет сообщений'
@@ -131,9 +191,27 @@ export default function Conversation({
             setComposerContext(null);
           }
         }}
+        onDeleteMessageForSelf={(message) => {
+          onDeleteMessageForSelf?.(message.id);
+          if (composerContext?.message.id === message.id) {
+            setComposerContext(null);
+          }
+        }}
+        onForwardMessage={(message) => setForwardCandidate(message)}
         onToggleReaction={(message, emoji) => {
           onToggleReaction?.(message.id, emoji);
         }}
+        onDownloadAttachment={onDownloadAttachment}
+        onPreviewAttachment={onPreviewAttachment}
+        attachmentProcessing={attachmentProcessing}
+        messageActions={messageActions}
+        interactionDisabled={keyVerificationRequired}
+        focusMessageId={replyFocusId}
+        onOpenReplyTarget={(replyTo) => {
+          setMessageSearch('');
+          setReplyFocusId(replyTo.id);
+        }}
+        onFocusHandled={() => setReplyFocusId(null)}
       />
 
       <Composer
@@ -143,7 +221,48 @@ export default function Conversation({
         onSend={submitComposer}
         context={composerContext}
         onCancelContext={() => setComposerContext(null)}
+        uploading={attachmentUploading}
+        disabled={keyVerificationRequired}
       />
+
+      {forwardCandidate && (
+        <ForwardDialog
+          message={forwardCandidate}
+          chatPartners={chatPartners}
+          contacts={contacts}
+          userCache={userCache}
+          userProfiles={userProfiles}
+          historyPartners={historyPartners}
+          currentUsername={username}
+          onForward={onForwardMessage}
+          onClose={() => setForwardCandidate(null)}
+        />
+      )}
+
+      {galleryCategory && (
+        <MediaGallery
+          messages={conversationMessages}
+          onPreviewAttachment={onPreviewAttachment}
+          onDownloadAttachment={onDownloadAttachment}
+          initialCategory={galleryCategory}
+          onClose={() => setGalleryCategory(null)}
+        />
+      )}
+      {detailsOpen && (
+        <ConversationDetails
+          profile={activeChatProfile}
+          username={activeChatUser}
+          displayName={activeChatDisplayName}
+          messages={conversationMessages}
+          keyChanged={keyVerificationRequired}
+          onClose={() => setDetailsOpen(false)}
+          onProfile={onOpenProfile}
+          onAudioCall={onStartAudioCall}
+          onVideoCall={onStartVideoCall}
+          onGallery={setGalleryCategory}
+          onPreview={onPreviewAttachment}
+        />
+      )}
     </section>
   );
 }

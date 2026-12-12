@@ -81,6 +81,7 @@ test('chat preferences are indexed by partner without session data', () => {
     pinned: false,
     muted: true,
     archived: true,
+    clearedAt: null,
     updatedAt: null,
   });
 });

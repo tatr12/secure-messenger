@@ -1,9 +1,14 @@
 import base64
 import binascii
+import re
 from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+
+from app.e2ee_keys import get_public_key_fingerprint
+
+CHANNEL_SLUG_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9_]{1,62}[a-z0-9])?$")
 
 
 class KeyEnvelopeKdfV2Schema(BaseModel):
@@ -104,6 +109,37 @@ class UpdateProfileSchema(BaseModel):
         return clean_value
 
 
+class UpdateAvatarSchema(BaseModel):
+    """A small public raster avatar stored without external URL fetching."""
+
+    avatar_data_url: str = Field(min_length=32, max_length=750_000)
+
+    @field_validator("avatar_data_url")
+    @classmethod
+    def validate_avatar_data_url(cls, value: str) -> str:
+        prefix, separator, payload = value.partition(",")
+        media_type = prefix.removeprefix("data:").removesuffix(";base64")
+        if (
+            not separator
+            or prefix != f"data:{media_type};base64"
+            or media_type not in {"image/jpeg", "image/png", "image/webp"}
+        ):
+            raise ValueError("avatar must be a JPEG, PNG, or WebP data URL")
+
+        image = _decode_base64(payload, "avatar_data_url")
+        if not 16 <= len(image) <= 512 * 1024:
+            raise ValueError("avatar must contain between 16 bytes and 512 KB")
+        if media_type == "image/jpeg" and not image.startswith(b"\xff\xd8\xff"):
+            raise ValueError("avatar JPEG signature is invalid")
+        if media_type == "image/png" and not image.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("avatar PNG signature is invalid")
+        if media_type == "image/webp" and not (
+            image.startswith(b"RIFF") and image[8:12] == b"WEBP"
+        ):
+            raise ValueError("avatar WebP signature is invalid")
+        return value
+
+
 class PublicUserSchema(BaseModel):
     id: int
     username: str
@@ -114,7 +150,19 @@ class PublicUserSchema(BaseModel):
     is_online: bool
 
 
+class PublicE2EEKeySchema(BaseModel):
+    key_id: str
+    public_key: dict
+    fingerprint: str | None
+    status: Literal["active", "retired", "revoked"]
+    created_at: datetime
+    retired_at: datetime | None
+    revoked_at: datetime | None
+
+
 class KeyEnvelopeResponseSchema(BaseModel):
+    key_id: str | None = None
+    status: Literal["active", "retired", "revoked"] | None = None
     public_key: dict
     key_envelope: KeyEnvelopePayloadSchema
     encrypted_private_key: str | None = None
@@ -124,6 +172,24 @@ class KeyEnvelopeResponseSchema(BaseModel):
 class UpdateKeyEnvelopeSchema(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     key_envelope: KeyEnvelopeV2Schema
+
+
+class RotateE2EEKeySchema(BaseModel):
+    password: str = Field(min_length=8, max_length=128)
+    public_key: dict
+    key_envelope: KeyEnvelopeV2Schema
+
+    @field_validator("public_key")
+    @classmethod
+    def validate_public_key(cls, value: dict) -> dict:
+        if get_public_key_fingerprint(value) is None:
+            raise ValueError("public_key must be an ECDH P-256 JWK")
+        return value
+
+
+class E2EEKeyRotationResponseSchema(BaseModel):
+    active_key: PublicE2EEKeySchema
+    retired_key_id: str
 
 
 class SessionResponseSchema(BaseModel):
@@ -156,4 +222,113 @@ class ChatPreferenceResponseSchema(BaseModel):
     is_pinned: bool
     is_muted: bool
     is_archived: bool
+    cleared_at: datetime | None
     updated_at: datetime
+
+
+class ContactResponseSchema(BaseModel):
+    username: str
+    display_name: str
+    bio: str
+    avatar_url: str | None
+    is_online: bool
+    added_at: datetime
+
+
+class CreateChannelSchema(BaseModel):
+    slug: str = Field(min_length=3, max_length=64)
+    title: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=2_000)
+    visibility: Literal["public", "private"] = "public"
+
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, value: str) -> str:
+        clean_value = value.strip().lower()
+        if not CHANNEL_SLUG_PATTERN.fullmatch(clean_value):
+            raise ValueError(
+                "slug must use lowercase letters, numbers, and underscores"
+            )
+        return clean_value
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        clean_value = value.strip()
+        if not clean_value:
+            raise ValueError("title must not be blank")
+        return clean_value
+
+    @field_validator("description")
+    @classmethod
+    def clean_description(cls, value: str) -> str:
+        return value.strip()
+
+
+class CreateChannelPostSchema(BaseModel):
+    body: str = Field(default="", max_length=4_096)
+    image_data_url: str | None = Field(default=None, max_length=700_000)
+    client_post_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_content(self):
+        self.body = self.body.strip()
+        if self.image_data_url is not None:
+            UpdateAvatarSchema(avatar_data_url=self.image_data_url)
+        if not self.body and self.image_data_url is None:
+            raise ValueError("publication needs text or an image")
+        return self
+
+
+class UpdateChannelPostReactionSchema(BaseModel):
+    reaction: Literal["like", "dislike"]
+
+
+class ChannelOwnerSchema(BaseModel):
+    username: str
+    display_name: str
+    avatar_url: str | None
+
+
+class ChannelResponseSchema(BaseModel):
+    id: str
+    slug: str
+    title: str
+    description: str
+    visibility: Literal["public", "private"]
+    owner: ChannelOwnerSchema
+    subscriber_count: int
+    is_subscribed: bool
+    role: Literal["owner", "admin", "subscriber"] | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChannelMembershipResponseSchema(BaseModel):
+    username: str
+    display_name: str
+    avatar_url: str | None
+    role: Literal["owner", "admin", "subscriber"]
+    joined_at: datetime
+
+
+class ChannelPostChannelSchema(BaseModel):
+    slug: str
+    title: str
+
+
+class ChannelPostResponseSchema(BaseModel):
+    id: int
+    body: str
+    has_image: bool = False
+    channel: ChannelPostChannelSchema
+    likes: int
+    dislikes: int
+    my_reaction: Literal["like", "dislike"] | None
+    created_at: datetime
+
+
+class ChannelPostReactionResponseSchema(BaseModel):
+    likes: int
+    dislikes: int
+    my_reaction: Literal["like", "dislike"] | None
