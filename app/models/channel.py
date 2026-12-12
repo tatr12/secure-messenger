@@ -10,7 +10,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, column_property, mapped_column
 
 from app.database import Base
 
@@ -93,7 +93,7 @@ class ChannelMembershipTable(Base):
 
 
 class ChannelPostTable(Base):
-    """An append-only text publication in a channel (not an E2EE message)."""
+    """An append-only publication in a channel (not an E2EE message)."""
 
     __tablename__ = "channel_posts"
     __table_args__ = (
@@ -103,8 +103,8 @@ class ChannelPostTable(Base):
             name="uq_channel_posts_channel_client_post",
         ),
         CheckConstraint(
-            "length(trim(body)) > 0",
-            name="ck_channel_posts_non_blank_body",
+            "length(trim(body)) > 0 OR image_data_url IS NOT NULL",
+            name="ck_channel_posts_body_or_image",
         ),
     )
 
@@ -120,6 +120,8 @@ class ChannelPostTable(Base):
         nullable=False,
     )
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    image_data_url: Mapped[str | None] = mapped_column(Text, deferred=True)
+    has_image = column_property(image_data_url.column.is_not(None))
     client_post_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime,

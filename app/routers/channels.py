@@ -1,3 +1,5 @@
+import base64
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +25,7 @@ def _serialize_post(post, channel, reaction_summary: dict | None = None) -> dict
     return {
         "id": post.id,
         "body": post.body,
+        "has_image": getattr(post, "has_image", False),
         "channel": {
             "slug": channel.slug,
             "title": channel.title,
@@ -265,6 +268,27 @@ async def list_channel_posts(
         _serialize_post(post, channel, reaction_summaries.get(post.id))
         for post in posts
     ]
+
+
+@router.get("/{slug}/posts/{post_id}/image")
+async def get_channel_post_image(
+    slug: str,
+    post_id: int,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    repository = ChannelRepository(db)
+    channel, _ = await _get_readable_channel(repository, slug, current_user)
+    image = await repository.get_post_image(channel.id, post_id)
+    if not image:
+        raise HTTPException(status_code=404, detail="Post image not found")
+
+    prefix, data = image.split(",", 1)
+    return Response(
+        base64.b64decode(data),
+        media_type=prefix.removeprefix("data:").removesuffix(";base64"),
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.post(

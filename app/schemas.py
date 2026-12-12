@@ -266,16 +266,18 @@ class CreateChannelSchema(BaseModel):
 
 
 class CreateChannelPostSchema(BaseModel):
-    body: str = Field(min_length=1, max_length=4_096)
+    body: str = Field(default="", max_length=4_096)
+    image_data_url: str | None = Field(default=None, max_length=700_000)
     client_post_id: str | None = Field(default=None, min_length=1, max_length=64)
 
-    @field_validator("body")
-    @classmethod
-    def validate_body(cls, value: str) -> str:
-        clean_value = value.strip()
-        if not clean_value:
-            raise ValueError("body must not be blank")
-        return clean_value
+    @model_validator(mode="after")
+    def validate_content(self):
+        self.body = self.body.strip()
+        if self.image_data_url is not None:
+            UpdateAvatarSchema(avatar_data_url=self.image_data_url)
+        if not self.body and self.image_data_url is None:
+            raise ValueError("publication needs text or an image")
+        return self
 
 
 class UpdateChannelPostReactionSchema(BaseModel):
@@ -318,6 +320,7 @@ class ChannelPostChannelSchema(BaseModel):
 class ChannelPostResponseSchema(BaseModel):
     id: int
     body: str
+    has_image: bool = False
     channel: ChannelPostChannelSchema
     likes: int
     dislikes: int

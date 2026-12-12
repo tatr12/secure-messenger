@@ -497,6 +497,7 @@ class ChannelRepository:
             channel_id=channel_id,
             author_id=author_id,
             body=data.body,
+            image_data_url=data.image_data_url,
             client_post_id=data.client_post_id,
         )
         self.db.add(post)
@@ -516,6 +517,15 @@ class ChannelRepository:
 
         await self.db.refresh(post)
         return post, True
+
+    async def get_post_image(self, channel_id: str, post_id: int) -> str | None:
+        result = await self.db.execute(
+            select(ChannelPostTable.image_data_url).where(
+                ChannelPostTable.channel_id == channel_id,
+                ChannelPostTable.id == post_id,
+            )
+        )
+        return result.scalar_one_or_none()
 
     async def list_posts(
         self,

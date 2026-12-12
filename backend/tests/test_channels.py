@@ -313,6 +313,7 @@ def test_channel_posts_hide_publisher_identity_and_include_reaction_summary(
         {
             "id": post.id,
             "body": post.body,
+            "has_image": False,
             "channel": {"slug": channel.slug, "title": channel.title},
             "likes": 3,
             "dislikes": 1,
@@ -383,3 +384,44 @@ def test_channel_routes_require_authenticated_user():
             dependency.call for dependency in route.dependant.dependencies
         }
         assert get_current_user in dependency_calls
+
+
+@pytest.mark.parametrize("role", [None, "subscriber"])
+def test_private_post_image_is_only_readable_to_members(monkeypatch, role):
+    user = make_user()
+    channel = make_channel(visibility="private")
+    image = b"\x89PNG\r\n\x1a\n" + bytes(8)
+
+    class Repo:
+        def __init__(self, _db):
+            pass
+
+        async def get_by_slug(self, slug):
+            assert slug == channel.slug
+            return channel
+
+        async def get_membership(self, _channel_id, _user_id):
+            return make_membership(role=role) if role else None
+
+        async def get_post_image(self, channel_id, post_id):
+            assert role and (channel_id, post_id) == (channel.id, 19)
+            return "data:image/png;base64,iVBORw0KGgoAAAAAAAAAAA=="
+
+    monkeypatch.setattr(channels, "ChannelRepository", Repo)
+    request = channels.get_channel_post_image(channel.slug, 19, user, db=object())
+    if not role:
+        with pytest.raises(HTTPException) as rejection:
+            asyncio.run(request)
+        assert rejection.value.status_code == 404
+    else:
+        response = asyncio.run(request)
+        assert response.body == image
+        assert response.media_type == "image/png"
+        assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_photo_post_can_omit_text_and_rejects_non_raster_content():
+    photo = "data:image/png;base64,iVBORw0KGgoAAAAAAAAAAA=="
+    assert CreateChannelPostSchema(image_data_url=photo).body == ""
+    with pytest.raises(ValidationError):
+        CreateChannelPostSchema(image_data_url="data:image/svg+xml;base64,PHN2Zy8+")
