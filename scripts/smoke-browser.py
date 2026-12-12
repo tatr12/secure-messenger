@@ -1,9 +1,13 @@
 """Local VØIDEN smoke test against Compose, Mailpit and Vite."""
 
 import argparse
+import io
+import math
 import html
 import re
 import secrets
+import struct
+import wave
 import time
 from urllib.parse import urlparse
 
@@ -477,11 +481,112 @@ def sessions(playwright, page, origin, username, password):
     require_status(page.request.post(f"{origin}/session/refresh"), 401)
 
 
+def cross_browser_media(alice, bob, origin, owner, run_id):
+    png = alice.evaluate("""() => {
+        const canvas = document.createElement('canvas');
+        canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height);
+        return Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
+    }""")
+    alice.locator('.composer input[type="file"]').set_input_files(
+        {
+            "name": "channel-smoke.png",
+            "mimeType": "image/png",
+            "buffer": bytes(png),
+        }
+    )
+    alice.get_by_role("button", name="Отправить", exact=True).click()
+    expect(
+        bob.get_by_alt_text("Расшифрованное изображение: channel-smoke.png")
+    ).to_be_visible()
+
+    tone = io.BytesIO()
+    with wave.open(tone, "wb") as file:
+        file.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        file.writeframes(
+            b"".join(
+                struct.pack("<h", int(10_000 * math.sin(math.tau * 440 * index / 8000)))
+                for index in range(24_000)
+            )
+        )
+    alice.locator('.composer input[type="file"]').set_input_files(
+        {
+            "name": "voice-smoke.wav",
+            "mimeType": "audio/wav",
+            "buffer": tone.getvalue(),
+        }
+    )
+    alice.get_by_role("button", name="Отправить", exact=True).click()
+
+    bob.evaluate("""() => {
+        const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
+        const create = Context.prototype.createBufferSource;
+        Context.prototype.createBufferSource = function () {
+            const source = create.call(this);
+            window.smokeAnalyser = this.createAnalyser();
+            source.connect(window.smokeAnalyser);
+            return source;
+        };
+    }""")
+    bob.get_by_role("button", name="Воспроизвести голосовое").last.click()
+    bob.wait_for_function("""() => {
+        const analyser = window.smokeAnalyser;
+        if (!analyser) return false;
+        const samples = new Float32Array(analyser.fftSize);
+        analyser.getFloatTimeDomainData(samples);
+        return samples.some(sample => Math.abs(sample) > 0.01);
+    }""")
+    print("PASS voice playback produces an audio signal", flush=True)
+
+    slug = f"image_{run_id}"
+    title = f"Image smoke {run_id}"
+    require_status(
+        alice.request.post(
+            f"{origin}/channels",
+            headers=owner,
+            data={
+                "slug": slug,
+                "title": title,
+                "visibility": "public",
+            },
+        ),
+        201,
+    )
+    alice.get_by_role("navigation", name="Основная навигация").get_by_role(
+        "button",
+        name="Каналы",
+        exact=True,
+    ).click()
+    alice.get_by_text(title, exact=True).click()
+    alice.get_by_alt_text("Расшифрованное изображение: channel-smoke.png").drag_to(
+        alice.get_by_placeholder("Напишите публикацию…"),
+    )
+    expect(alice.get_by_alt_text("Фото в черновике")).to_be_visible()
+    posts_url = f"{origin}/channels/{slug}/posts"
+    assert require_status(alice.request.get(posts_url, headers=owner), 200).json() == []
+    with alice.expect_response(
+        lambda response: response.url == posts_url and response.request.method == "POST"
+    ) as publication:
+        alice.get_by_role("button", name="Опубликовать", exact=True).click()
+    assert require_status(publication.value, 201).json()["has_image"]
+    image = alice.get_by_alt_text("Фото публикации")
+    expect(image).to_be_visible()
+    assert image.evaluate("el => el.decode().then(() => el.naturalWidth)") > 0
+    alice.get_by_role("navigation", name="Основная навигация").get_by_role(
+        "button",
+        name="Чаты",
+        exact=True,
+    ).click()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin", default="http://127.0.0.1:5174")
     parser.add_argument("--mailpit", default="http://127.0.0.1:8026")
-    parser.add_argument("--browser", default="chrome")
+    parser.add_argument(
+        "--browser",
+        default="chrome",
+        help="Chromium channel for the full suite, or webkit for the media scenarios",
+    )
     args = parser.parse_args()
     run_id = secrets.token_hex(4)
     password = secrets.token_urlsafe(24)
@@ -501,15 +606,20 @@ def main():
             print(f"FAIL {label}: {detail}", flush=True)
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(
-            channel=args.browser,
-            args=[
-                "--use-fake-device-for-media-stream",
-                "--use-fake-ui-for-media-stream",
-            ],
-        )
-        first = browser.new_context(permissions=["microphone", "camera"])
-        second = browser.new_context(permissions=["microphone", "camera"])
+        webkit = args.browser == "webkit"
+        if webkit:
+            browser = playwright.webkit.launch()
+        else:
+            browser = playwright.chromium.launch(
+                channel=args.browser,
+                args=[
+                    "--use-fake-device-for-media-stream",
+                    "--use-fake-ui-for-media-stream",
+                ],
+            )
+        permissions = [] if webkit else ["microphone", "camera"]
+        first = browser.new_context(permissions=permissions)
+        second = browser.new_context(permissions=permissions)
         alice, bob = first.new_page(), second.new_page()
         for page in [alice, bob]:
             page.set_default_timeout(8_000)
@@ -521,6 +631,20 @@ def main():
             member = authenticate(
                 bob, args.origin, args.mailpit, bob_name, password, False
             )
+            if webkit:
+                open_chat(alice, bob_name)
+                open_chat(bob, alice_name)
+                check(
+                    "WebKit E2EE audio, photo drag and channel publishing",
+                    lambda: cross_browser_media(
+                        alice,
+                        bob,
+                        args.origin,
+                        owner,
+                        run_id,
+                    ),
+                )
+                return bool(failures)
             guest_context = browser.new_context()
             guest_page = guest_context.new_page()
             guest_page.set_default_timeout(8_000)
@@ -561,6 +685,16 @@ def main():
         check(
             "encrypted image and synthetic video playback",
             lambda: visual_media(alice, bob),
+        )
+        check(
+            "E2EE audio signal, photo drag and channel publishing",
+            lambda: cross_browser_media(
+                alice,
+                bob,
+                args.origin,
+                owner,
+                run_id,
+            ),
         )
         check("synthetic microphone recording and playback", lambda: voice(alice, bob))
         check("synthetic audio call and microphone toggle", lambda: call(alice, bob))
