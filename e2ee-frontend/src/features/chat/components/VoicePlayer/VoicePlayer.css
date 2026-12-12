@@ -41,55 +41,60 @@
   min-width: 0;
 }
 
-.voice-player__timeline input {
-  width: 100%;
-  height: 4px;
-  display: block;
-  margin: 0;
-  appearance: none;
+.voice-player__track {
+  position: relative;
+  height: 24px;
+  color: var(--color-voice-wave);
+}
+
+.voice-player__wave {
+  display: grid;
+  grid-template-columns: repeat(40, minmax(0, 1fr));
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+}
+
+.voice-player__wave i {
+  height: var(--peak);
   border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    var(--color-accent) var(--voice-progress),
-    rgba(0, 0, 0, 0.15) var(--voice-progress)
-  );
+  background: currentColor;
+  opacity: 0.32;
+}
+
+.voice-player__wave .is-played { opacity: 1; }
+
+.voice-player__track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
   cursor: pointer;
 }
 
-.message-card.is-mine .voice-player__timeline input {
-  background: linear-gradient(
-    to right,
-    #ffffff var(--voice-progress),
-    rgba(255, 255, 255, 0.32) var(--voice-progress)
-  );
+.voice-player__track:focus-within {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 
-.voice-player__timeline input::-webkit-slider-thumb {
-  width: 10px;
-  height: 10px;
-  appearance: none;
-  border: 0;
-  border-radius: 50%;
-  background: var(--color-accent);
-}
-
-.message-card.is-mine .voice-player__timeline input::-webkit-slider-thumb {
-  background: #fff;
-}
-
-.voice-player__timeline input:disabled {
-  cursor: default;
-  opacity: 0.55;
-}
+.voice-player__track input:disabled { cursor: default; }
 
 .voice-player__timeline span {
   display: block;
-  margin-top: 5px;
+  margin-top: 4px;
   color: var(--color-text-secondary);
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
-.message-card.is-mine .voice-player__timeline span {
-  color: rgba(255, 255, 255, 0.7);
+.message-card.is-mine:not(.is-voice-only) .voice-player__timeline span,
+.message-card.is-mine:not(.is-voice-only) .voice-player__track {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.voice-player__timeline .voice-player__notice {
+  font-size: 11px;
 }
