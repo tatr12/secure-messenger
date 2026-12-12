@@ -110,12 +110,13 @@ function VisualTile({ attachment, category, onPreviewAttachment, onOpen }) {
 }
 
 export default function MediaGallery({
+  initialCategory = 'all',
   messages = [],
   onPreviewAttachment,
   onDownloadAttachment,
   onClose,
 }) {
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState(initialCategory);
   const [mediaPreview, setMediaPreview] = useState(null);
   const attachments = getConversationAttachments(messages, filter);
 

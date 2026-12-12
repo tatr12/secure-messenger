@@ -25,6 +25,7 @@ import {
   MAX_VOICE_RECORDING_MS,
   selectVoiceMimeType,
 } from '../../../../voiceRecording';
+import { acceptsAttachmentDrop } from '../../../../channelImage';
 import VoicePlayer from '../VoicePlayer/VoicePlayer';
 
 import './Composer.css';
@@ -323,6 +324,18 @@ export default function Composer({
     <form
       className="composer"
       onSubmit={handleSubmit}
+      onDragOver={(event) => {
+        if (!acceptsAttachmentDrop(event.dataTransfer)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = busy || recording || context?.mode === 'edit' ? 'none' : 'copy';
+      }}
+      onDrop={(event) => {
+        if (!acceptsAttachmentDrop(event.dataTransfer)) return;
+        event.preventDefault();
+        if (!busy && !recording && context?.mode !== 'edit') {
+          selectFile(event.dataTransfer.files[0]);
+        }
+      }}
     >
       {context && (
         <div className="composer__context">
@@ -390,7 +403,7 @@ export default function Composer({
           )}
           {selectedFilePreviewUrl && isPlayableVoiceMessage(selectedFile) && (
             <div className="composer__voice-preview">
-              <VoicePlayer src={selectedFilePreviewUrl} />
+              <VoicePlayer key={selectedFilePreviewUrl} src={selectedFilePreviewUrl} />
             </div>
           )}
           {selectedFilePreviewUrl && isPreviewableVideo(selectedFile) && (

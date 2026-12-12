@@ -168,3 +168,12 @@ export async function toggleChannelPostReaction(
   });
   return parseChannelResponse(response, 'Не удалось обновить реакцию');
 }
+
+export async function fetchChannelPostImage(accessToken, slug, postId, fetchImpl = globalThis.fetch) {
+  const response = await fetchImpl(`${channelPath(slug)}/posts/${encodeURIComponent(postId)}/image`, {
+    headers: channelHeaders(accessToken),
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new ChannelsApiError('Фото недоступно', response.status);
+  return response.blob();
+}

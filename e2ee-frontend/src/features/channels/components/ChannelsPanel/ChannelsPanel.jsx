@@ -4,6 +4,7 @@ import {
   Globe2,
   LockKeyhole,
   Megaphone,
+  ImagePlus,
   Plus,
   Search,
   Send,
@@ -12,7 +13,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { acceptsAttachmentDrop, CHAT_IMAGE_DRAG_TYPE, prepareChannelImage } from '../../../../channelImage';
 
 import './ChannelsPanel.css';
 
@@ -104,6 +106,25 @@ function ChannelCard({ channel, action, onOpen, onSubscribe, onUnsubscribe }) {
   );
 }
 
+function ChannelPostImage({ slug, postId, onLoad }) {
+  const [src, setSrc] = useState('');
+  const loadImage = useEffectEvent(() => onLoad?.(slug, postId));
+  useEffect(() => {
+    let active = true;
+    let url = '';
+    Promise.resolve(loadImage()).then((blob) => {
+      if (!active || !blob) return;
+      url = URL.createObjectURL(blob);
+      setSrc(url);
+    });
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [slug, postId]);
+  return src ? <img className="channels-panel__post-image" src={src} alt="Фото публикации" /> : null;
+}
+
 export default function ChannelsPanel({
   publicChannels = [],
   myChannels = [],
@@ -115,6 +136,8 @@ export default function ChannelsPanel({
   onSubscribe,
   onUnsubscribe,
   onLoadPosts,
+  onLoadPostImage,
+  onReadChatImage,
   onPublishPost,
   onTogglePostReaction,
 }) {
@@ -124,6 +147,11 @@ export default function ChannelsPanel({
   const [posts, setPosts] = useState([]);
   const [postsLoading, setPostsLoading] = useState(false);
   const [postBody, setPostBody] = useState('');
+  const [postImage, setPostImage] = useState(null);
+  const [imageError, setImageError] = useState('');
+  const [imageLoading, setImageLoading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const imageRequest = useRef(0);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const [draft, setDraft] = useState({
@@ -172,12 +200,36 @@ export default function ChannelsPanel({
     return () => window.clearTimeout(timeout);
   }, [search]);
 
+  const clearImage = () => {
+    imageRequest.current += 1;
+    setPostImage(null);
+    setImageError('');
+    setImageLoading(false);
+  };
+
+  const attachImage = async (file, attachmentId = '') => {
+    if (!file && !attachmentId) return;
+    const request = ++imageRequest.current;
+    setImageError('');
+    setImageLoading(true);
+    try {
+      const blob = file || await onReadChatImage?.(attachmentId);
+      const data = await prepareChannelImage(blob);
+      if (request === imageRequest.current) setPostImage({ data, fromChat: Boolean(attachmentId) });
+    } catch (error) {
+      if (request === imageRequest.current) setImageError(error.message || 'Не удалось добавить фото.');
+    } finally {
+      if (request === imageRequest.current) setImageLoading(false);
+    }
+  };
+
   const openChannel = async (channel) => {
     const requestId = channelLoadRequestRef.current + 1;
     channelLoadRequestRef.current = requestId;
     selectedChannelSlugRef.current = channel.slug;
     setSelectedSlug(channel.slug);
     setPostBody('');
+    clearImage();
     setPosts([]);
     setPostsLoading(true);
     try {
@@ -196,6 +248,7 @@ export default function ChannelsPanel({
     setSelectedSlug('');
     setPosts([]);
     setPostBody('');
+    clearImage();
   };
 
   const createChannel = async (event) => {
@@ -229,12 +282,14 @@ export default function ChannelsPanel({
   const publishPost = async (event) => {
     event.preventDefault();
     const body = postBody.trim();
-    if (!body || !selectedChannel) return;
+    if ((!body && !postImage) || !canPublish || !selectedChannel || imageLoading
+      || actions[`post:${selectedChannel.slug}`]) return;
 
     const targetSlug = selectedChannel.slug;
     const clientPostId = globalThis.crypto?.randomUUID?.();
     const post = await onPublishPost?.(targetSlug, {
       body,
+      ...(postImage ? { image_data_url: postImage.data } : {}),
       ...(clientPostId ? { client_post_id: clientPostId } : {}),
     });
     if (!post || selectedChannelSlugRef.current !== targetSlug) return;
@@ -243,6 +298,7 @@ export default function ChannelsPanel({
       current.some((item) => item.id === post.id) ? current : [...current, post]
     ));
     setPostBody('');
+    clearImage();
   };
 
   const togglePostReaction = async (post, reaction) => {
@@ -259,7 +315,26 @@ export default function ChannelsPanel({
 
   if (selectedChannel) {
     return (
-      <section className="channels-panel channels-panel--feed">
+      <section
+        className={`channels-panel channels-panel--feed ${dragOver ? 'is-receiving-image' : ''}`}
+        onDragOver={(event) => {
+          if (!canPublish || !acceptsAttachmentDrop(event.dataTransfer, { chatImage: true })) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+          setDragOver(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setDragOver(false);
+        }}
+        onDrop={(event) => {
+          if (!acceptsAttachmentDrop(event.dataTransfer, { chatImage: true })) return;
+          event.preventDefault();
+          setDragOver(false);
+          if (!canPublish || actions[`post:${selectedChannel.slug}`]) return;
+          const attachmentId = event.dataTransfer.getData(CHAT_IMAGE_DRAG_TYPE);
+          void attachImage(event.dataTransfer.files[0], attachmentId);
+        }}
+      >
         <header className="channels-panel__feed-header">
           <button
             className="channels-panel__back-button"
@@ -341,7 +416,10 @@ export default function ChannelsPanel({
                   <span>{formatPostTime(post.created_at)}</span>
                 </div>
               </div>
-              <p>{post.body}</p>
+              {post.has_image && (
+                <ChannelPostImage slug={selectedChannel.slug} postId={post.id} onLoad={onLoadPostImage} />
+              )}
+              {post.body && <p>{post.body}</p>}
               <div className="channels-panel__post-reactions" aria-label="Реакции">
                 {[
                   { type: 'like', label: 'Нравится', Icon: ThumbsUp, count: post.likes },
@@ -373,14 +451,42 @@ export default function ChannelsPanel({
               placeholder="Напишите публикацию…"
               onChange={(event) => setPostBody(event.target.value)}
             />
-            <button
-              className="channels-panel__primary-button"
-              type="submit"
-              disabled={!postBody.trim() || Boolean(actions[`post:${selectedChannel.slug}`])}
-            >
-              <Send size={16} />
-              {actions[`post:${selectedChannel.slug}`] ? 'Публикация…' : 'Опубликовать'}
-            </button>
+            {postImage && (
+              <div className="channels-panel__draft-image">
+                <img src={postImage.data} alt="Фото в черновике" />
+                <button type="button" aria-label="Убрать фото" onClick={clearImage}>
+                  <X size={17} />
+                </button>
+                {postImage.fromChat && (
+                  <small>После публикации фото увидят читатели канала.</small>
+                )}
+              </div>
+            )}
+            {imageLoading && <p role="status">Подготавливаем фото…</p>}
+            {imageError && <p role="alert">{imageError}</p>}
+            <div className="channels-panel__composer-actions">
+              <label className="channels-panel__add-image">
+                <ImagePlus size={17} />
+                Добавить фото
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  disabled={Boolean(actions[`post:${selectedChannel.slug}`])}
+                  onChange={(event) => {
+                    void attachImage(event.target.files[0]);
+                    event.target.value = '';
+                  }}
+                />
+              </label>
+              <button
+                className="channels-panel__primary-button"
+                type="submit"
+                disabled={(!postBody.trim() && !postImage) || imageLoading || Boolean(actions[`post:${selectedChannel.slug}`])}
+              >
+                <Send size={16} />
+                {actions[`post:${selectedChannel.slug}`] ? 'Публикация…' : 'Опубликовать'}
+              </button>
+            </div>
           </form>
         )}
       </section>

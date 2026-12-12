@@ -43,11 +43,15 @@ export async function fetchEncryptedAttachment(
     `/attachments/${encodeURIComponent(attachmentId)}`,
     {
       cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
       headers: { Authorization: `Bearer ${accessToken}` },
     },
   );
   if (!response.ok) {
-    throw new Error(`Не удалось скачать вложение: HTTP ${response.status}`);
+    throw Object.assign(
+      new Error(`Не удалось скачать вложение: HTTP ${response.status}`),
+      { status: response.status },
+    );
   }
   return response.arrayBuffer();
 }

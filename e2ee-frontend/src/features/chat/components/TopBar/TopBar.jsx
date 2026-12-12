@@ -6,6 +6,7 @@ import {
   BellOff,
   FolderOpen,
   MoreHorizontal,
+  PanelRight,
   Phone,
   Pin,
   PinOff,
@@ -29,6 +30,8 @@ export default function TopBar({
   onVideoCall,
   onOpenProfile,
   onOpenMedia,
+  detailsOpen,
+  onToggleDetails,
   chatPreference = {},
   preferenceSaving = false,
   onTogglePin,
@@ -98,6 +101,16 @@ export default function TopBar({
           onClick={onVideoCall}
         >
           <Video size={20} strokeWidth={1.8} />
+        </button>
+
+        <button
+          className="topbar__icon-button topbar__details"
+          type="button"
+          aria-label="Информация о чате"
+          aria-expanded={detailsOpen}
+          onClick={onToggleDetails}
+        >
+          <PanelRight size={17} />
         </button>
 
         <div className="topbar__menu-wrap">

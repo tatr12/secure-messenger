@@ -37,6 +37,7 @@ import {
 import {
   createChannel as createChannelRequest,
   listChannelPosts as listChannelPostsRequest,
+  fetchChannelPostImage,
   listMyChannels as listMyChannelsRequest,
   listPublicChannels as listPublicChannelsRequest,
   publishChannelPost as publishChannelPostRequest,
@@ -210,7 +211,7 @@ export function useMessenger() {
   const chatPreferencesRef = useRef({});
   const activeChatUserRef = useRef('');
   const attachmentUploadOperationRef = useRef(null);
-  const attachmentOperationIdsRef = useRef(new Set());
+  const attachmentOperationsRef = useRef(new Map());
   const pendingAttachmentDeletesRef = useRef(new Map());
   const contactKeyWarningNotifiedRef = useRef(new Set());
   const publicChannelRequestRef = useRef(0);
@@ -414,7 +415,7 @@ export function useMessenger() {
     messageEventsRef.current = [];
     messageEventQueueRef.current.reset();
     attachmentUploadOperationRef.current = null;
-    attachmentOperationIdsRef.current.clear();
+    attachmentOperationsRef.current.clear();
     pendingAttachmentDeletesRef.current.clear();
     contactKeyWarningNotifiedRef.current.clear();
     historyBeforeIdRef.current = null;
@@ -528,7 +529,7 @@ export function useMessenger() {
     const outboundQueue = outboundQueueRef.current;
     const deliveryReceiptQueue = deliveryReceiptQueueRef.current;
     const receivedMessageIds = receivedMessageIdsRef.current;
-    const attachmentOperationIds = attachmentOperationIdsRef.current;
+    const attachmentOperations = attachmentOperationsRef.current;
     const pendingAttachmentDeletes = pendingAttachmentDeletesRef.current;
     const contactKeyWarningNotifications = contactKeyWarningNotifiedRef.current;
 
@@ -541,7 +542,7 @@ export function useMessenger() {
       messageEventsRef.current = [];
       messageEventQueueRef.current.reset();
       attachmentUploadOperationRef.current = null;
-      attachmentOperationIds.clear();
+      attachmentOperations.clear();
       pendingAttachmentDeletes.clear();
       contactKeyWarningNotifications.clear();
       clearInMemoryKeys();
@@ -1128,7 +1129,7 @@ export function useMessenger() {
     }
   }
 
-  async function requestChannelApi(request, sessionGeneration) {
+  async function requestWithSessionRefresh(request, sessionGeneration) {
     const lifecycle = sessionLifecycleRef.current;
     try {
       return await request();
@@ -1151,7 +1152,7 @@ export function useMessenger() {
     publicChannelRequestRef.current = requestId;
     setChannelsLoading(true);
     try {
-      const loadedChannels = await requestChannelApi(
+      const loadedChannels = await requestWithSessionRefresh(
         () => listPublicChannelsRequest(sessionTokenRef.current, { query }),
         sessionGeneration,
       );
@@ -1191,7 +1192,7 @@ export function useMessenger() {
     if (!lifecycle.isActive(sessionGeneration)) return [];
 
     try {
-      const loadedChannels = await requestChannelApi(
+      const loadedChannels = await requestWithSessionRefresh(
         () => listMyChannelsRequest(sessionTokenRef.current),
         sessionGeneration,
       );
@@ -1217,7 +1218,7 @@ export function useMessenger() {
 
     setChannelActions((current) => ({ ...current, create: 'creating' }));
     try {
-      const channel = await requestChannelApi(
+      const channel = await requestWithSessionRefresh(
         () => createChannelRequest(sessionTokenRef.current, data),
         sessionGeneration,
       );
@@ -1256,7 +1257,7 @@ export function useMessenger() {
     const actionKey = `subscribe:${slug}`;
     setChannelActions((current) => ({ ...current, [actionKey]: 'subscribing' }));
     try {
-      const channel = await requestChannelApi(
+      const channel = await requestWithSessionRefresh(
         () => subscribeToChannelRequest(sessionTokenRef.current, slug),
         sessionGeneration,
       );
@@ -1293,7 +1294,7 @@ export function useMessenger() {
     const actionKey = `unsubscribe:${slug}`;
     setChannelActions((current) => ({ ...current, [actionKey]: 'unsubscribing' }));
     try {
-      await requestChannelApi(
+      await requestWithSessionRefresh(
         () => unsubscribeFromChannelRequest(sessionTokenRef.current, slug),
         sessionGeneration,
       );
@@ -1330,7 +1331,7 @@ export function useMessenger() {
     if (!lifecycle.isActive(sessionGeneration) || !slug) return null;
 
     try {
-      const posts = await requestChannelApi(
+      const posts = await requestWithSessionRefresh(
         () => listChannelPostsRequest(sessionTokenRef.current, slug),
         sessionGeneration,
       );
@@ -1340,6 +1341,18 @@ export function useMessenger() {
         console.error('[Channels] Не удалось загрузить публикации', error);
         showNotification(error.message || 'Не удалось загрузить публикации.', 'error');
       }
+      return null;
+    }
+  }
+
+  async function loadChannelPostImage(slug, postId) {
+    const generation = sessionLifecycleRef.current.currentGeneration();
+    try {
+      return await requestWithSessionRefresh(
+        () => fetchChannelPostImage(sessionTokenRef.current, slug, postId),
+        generation,
+      );
+    } catch {
       return null;
     }
   }
@@ -1354,7 +1367,7 @@ export function useMessenger() {
     const actionKey = `post:${slug}`;
     setChannelActions((current) => ({ ...current, [actionKey]: 'publishing' }));
     try {
-      const post = await requestChannelApi(
+      const post = await requestWithSessionRefresh(
         () => publishChannelPostRequest(sessionTokenRef.current, slug, data),
         sessionGeneration,
       );
@@ -1388,7 +1401,7 @@ export function useMessenger() {
     const actionKey = `reaction:${slug}:${postId}`;
     setChannelActions((current) => ({ ...current, [actionKey]: 'updating' }));
     try {
-      const summary = await requestChannelApi(
+      const summary = await requestWithSessionRefresh(
         () => toggleChannelPostReactionRequest(
           sessionTokenRef.current,
           slug,
@@ -2830,53 +2843,65 @@ export function useMessenger() {
     if (
       !attachment?.id ||
       !accessToken ||
-      !lifecycle.isActive(sessionGeneration) ||
-      attachmentOperationIdsRef.current.has(attachment.id)
+      !lifecycle.isActive(sessionGeneration)
     ) return null;
 
-    attachmentOperationIdsRef.current.add(attachment.id);
+    const operations = attachmentOperationsRef.current;
+    const pending = operations.get(attachment.id);
+    if (pending) {
+      const fields = ['protocol', 'version', 'cipher', 'key', 'iv', 'name', 'type', 'size'];
+      return fields.every((field) => pending.attachment[field] === attachment[field])
+        ? pending.promise
+        : null;
+    }
+
+    const operation = { attachment };
+    operations.set(attachment.id, operation);
     setAttachmentProcessing((current) => ({
       ...current,
       [attachment.id]: true,
     }));
-    let plaintext = null;
+    operation.promise = (async () => {
+      let plaintext = null;
 
-    try {
-      const ciphertext = await fetchEncryptedAttachment(
-        accessToken,
-        attachment.id,
-      );
-      if (!lifecycle.isActive(sessionGeneration)) return null;
-
-      plaintext = await decryptAttachmentCiphertext(ciphertext, attachment);
-      if (!lifecycle.isActive(sessionGeneration)) return null;
-
-      const blob = new Blob([plaintext], {
-        type: getVoiceAttachmentMimeType(attachment) || attachment.type,
-      });
-      new Uint8Array(plaintext).fill(0);
-      plaintext = null;
-      return blob;
-    } catch (error) {
-      if (notifyOnError && lifecycle.isActive(sessionGeneration)) {
-        console.error('[Attachment] Не удалось расшифровать вложение', error);
-        showNotification(
-          'Не удалось проверить и расшифровать вложение.',
-          'error',
+      try {
+        const ciphertext = await requestWithSessionRefresh(
+          () => fetchEncryptedAttachment(sessionTokenRef.current, attachment.id),
+          sessionGeneration,
         );
-      }
-      return null;
-    } finally {
-      if (plaintext) new Uint8Array(plaintext).fill(0);
-      attachmentOperationIdsRef.current.delete(attachment.id);
-      if (lifecycle.isActive(sessionGeneration)) {
-        setAttachmentProcessing((current) => {
-          const next = { ...current };
-          delete next[attachment.id];
-          return next;
+        if (!ciphertext || !lifecycle.isActive(sessionGeneration)) return null;
+
+        plaintext = await decryptAttachmentCiphertext(ciphertext, attachment);
+        if (!lifecycle.isActive(sessionGeneration)) return null;
+
+        const blob = new Blob([plaintext], {
+          type: getVoiceAttachmentMimeType(attachment) || attachment.type,
         });
+        new Uint8Array(plaintext).fill(0);
+        plaintext = null;
+        return blob;
+      } catch (error) {
+        if (notifyOnError && lifecycle.isActive(sessionGeneration)) {
+          console.error('[Attachment] Не удалось расшифровать вложение', error);
+          showNotification(
+            'Не удалось проверить и расшифровать вложение.',
+            'error',
+          );
+        }
+        return null;
+      } finally {
+        if (plaintext) new Uint8Array(plaintext).fill(0);
+        if (operations.get(attachment.id) === operation) operations.delete(attachment.id);
+        if (lifecycle.isActive(sessionGeneration)) {
+          setAttachmentProcessing((current) => {
+            const next = { ...current };
+            delete next[attachment.id];
+            return next;
+          });
+        }
       }
-    }
+    })();
+    return operation.promise;
   }
 
   async function downloadAttachment(attachment) {
@@ -3249,7 +3274,7 @@ export function useMessenger() {
     messageEventsRef.current = [];
     messageEventQueueRef.current.reset();
     attachmentUploadOperationRef.current = null;
-    attachmentOperationIdsRef.current.clear();
+    attachmentOperationsRef.current.clear();
     pendingAttachmentDeletesRef.current.clear();
     contactKeyWarningNotifiedRef.current.clear();
     historyBeforeIdRef.current = null;
@@ -3386,7 +3411,7 @@ export function useMessenger() {
     publicChannels, myChannels, channelsLoading, channelActions,
     loadPublicChannels, loadMyChannels, createChannel,
     subscribeToChannel, unsubscribeFromChannel,
-    loadChannelPosts, publishChannelPost, toggleChannelPostReaction,
+    loadChannelPosts, loadChannelPostImage, publishChannelPost, toggleChannelPostReaction,
     conversationActions,
     loadContacts, addContact, removeContact,
     sessions, sessionsLoading, loadSessions, revokeDeviceSession,

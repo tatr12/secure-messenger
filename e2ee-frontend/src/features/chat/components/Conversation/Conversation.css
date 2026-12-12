@@ -107,7 +107,7 @@
   padding: 7px 10px;
   border: 1px solid rgba(161, 75, 19, 0.34);
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.65);
+  background: color-mix(in srgb, var(--color-surface) 65%, transparent);
   color: #923d0a;
   cursor: pointer;
   font-size: 12px;
@@ -115,7 +115,7 @@
 }
 
 .conversation__key-warning button:hover {
-  background: #fff;
+  background: var(--color-surface);
 }
 
 @media (max-width: 640px) {

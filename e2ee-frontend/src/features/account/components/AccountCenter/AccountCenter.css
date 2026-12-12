@@ -829,3 +829,20 @@
     transform: translateY(10px) scale(0.98);
   }
 }
+
+.account-settings__theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.account-settings__theme select {
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #444953;
+  border-radius: 10px;
+  background: #292d35;
+  color: #f1f3f8;
+}

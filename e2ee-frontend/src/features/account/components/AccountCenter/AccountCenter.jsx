@@ -18,6 +18,8 @@ import { isSafeAvatarDataUrl } from '../../../../avatarImage';
 import AvatarPreviewDialog from '../../../../ui/AvatarPreviewDialog/AvatarPreviewDialog';
 import UserAvatar from '../../../../ui/UserAvatar/UserAvatar';
 
+import { readThemePreference, saveThemePreference } from '../../../../themePreference';
+
 import './AccountCenter.css';
 
 const viewDetails = {
@@ -93,6 +95,7 @@ export default function AccountCenter({
   e2eeKey = null,
   onRotateE2EEKey,
 }) {
+  const [theme, setTheme] = useState(readThemePreference);
   const [activeView, setActiveView] = useState(initialView);
   const [draftName, setDraftName] = useState(profile.displayName || '');
   const [draftBio, setDraftBio] = useState(profile.bio || '');
@@ -325,6 +328,20 @@ export default function AccountCenter({
 
           {activeView === 'settings' && (
             <form className="account-settings" onSubmit={handleProfileSubmit}>
+              <section className="account-settings__section">
+                <label className="account-settings__theme">
+                  <strong>Тема оформления</strong>
+                  <select value={theme} onChange={(event) => {
+                    const preference = event.target.value;
+                    setTheme(preference);
+                    saveThemePreference(preference);
+                  }}>
+                    <option value="light">Светлая</option>
+                    <option value="dark">Тёмная</option>
+                    <option value="system">Как на устройстве</option>
+                  </select>
+                </label>
+              </section>
               <div className="account-settings__section">
                 <div className="account-settings__section-heading">
                   <div className="account-settings__icon">

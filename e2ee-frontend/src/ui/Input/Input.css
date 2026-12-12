@@ -23,7 +23,7 @@
   outline: none;
 
   background: rgba(248, 248, 250, 0.92);
-  color: #18181a;
+  color: var(--color-text);
 
   font-family: var(--font-family);
   font-size: 15px;
@@ -45,7 +45,7 @@
 }
 
 .ui-input:focus {
-  background: #ffffff;
+  background: var(--color-surface);
   border-color: #9b9ba1;
   box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.035);
 }

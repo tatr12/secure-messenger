@@ -1,27 +1,30 @@
 :root {
+  color-scheme: light dark;
+  --color-voice-wave: light-dark(#4a505b, #d6d7dc);
+
   /* Backgrounds */
-  --color-bg: #eef0f3;
-  --color-bg-soft: #f5f6f8;
+  --color-bg: light-dark(#f5f6f7, #121314);
+  --color-bg-soft: light-dark(#eff0f2, #18191b);
 
   /* Surfaces */
-  --color-surface: #ffffff;
-  --color-surface-soft: #f8f8fa;
-  --color-surface-muted: #f1f2f4;
-  --color-surface-hover: #f4f4f6;
+  --color-surface: light-dark(#f7f7f8, #151618);
+  --color-surface-soft: light-dark(#ededf0, #222326);
+  --color-surface-muted: light-dark(#e4e6ea, #2a2c2f);
+  --color-surface-hover: light-dark(#e1e3e7, #303236);
 
   /* Borders */
-  --color-border: #e3e4e7;
-  --color-border-strong: #cfd1d6;
+  --color-border: light-dark(#dedfe3, #303134);
+  --color-border-strong: light-dark(#bcbfc7, #505258);
 
   /* Text */
-  --color-text: #1b1b1d;
-  --color-text-secondary: #7f8087;
-  --color-text-muted: #a0a1a7;
-  --color-text-inverse: #ffffff;
+  --color-text: light-dark(#16171a, #f0f0f2);
+  --color-text-secondary: light-dark(#51545d, #b9bac2);
+  --color-text-muted: light-dark(#656871, #a1a2aa);
+  --color-text-inverse: light-dark(#ffffff, #191a1d);
 
   /* Accent */
-  --color-accent: #1b1b1d;
-  --color-accent-hover: #2a2a2d;
+  --color-accent: light-dark(#292b31, #d9dbe1);
+  --color-accent-hover: light-dark(#3f424b, #f0f0f3);
 
   /* Status */
   --color-success: #34c759;
@@ -92,3 +95,5 @@
 --radius-message: 18px;
 
 }
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }

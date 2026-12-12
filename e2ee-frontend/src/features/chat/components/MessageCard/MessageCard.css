@@ -182,7 +182,7 @@
 
 .message-card.is-voice-only .message-card__voice,
 .message-card.is-mine.is-voice-only .message-card__voice {
-  background: #eff0f4;
+  background: var(--color-surface-muted);
   color: var(--color-text);
 }
 
@@ -195,29 +195,13 @@
   color: var(--color-text-inverse);
 }
 
-.message-card.is-mine.is-voice-only .voice-player__timeline input {
-  background: linear-gradient(
-    to right,
-    var(--color-accent) var(--voice-progress),
-    rgba(0, 0, 0, 0.15) var(--voice-progress)
-  );
-}
-
-.message-card.is-mine.is-voice-only .voice-player__timeline input::-webkit-slider-thumb {
-  background: var(--color-accent);
-}
-
-.message-card.is-mine.is-voice-only .voice-player__timeline span {
-  color: var(--color-text-secondary);
-}
-
 .message-card__attachment {
   position: relative;
   min-width: 250px;
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.72);
+  background: color-mix(in srgb, var(--color-surface) 72%, transparent);
   color: var(--color-text);
 }
 
@@ -488,7 +472,7 @@
   padding: 0 7px;
   border: 1px solid var(--color-border);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.82);
+  background: color-mix(in srgb, var(--color-surface) 82%, transparent);
   color: var(--color-text-secondary);
   cursor: pointer;
   font-size: 11px;
@@ -544,7 +528,7 @@
   padding: 7px;
   border: 1px solid var(--color-border);
   border-radius: 13px;
-  background: rgba(255, 255, 255, 0.98);
+  background: color-mix(in srgb, var(--color-surface) 98%, transparent);
   color: var(--color-text);
   box-shadow: var(--shadow-md);
   backdrop-filter: blur(18px);
@@ -783,4 +767,14 @@
   width: 100%;
   max-height: calc(100vh - 118px);
   background: #101115;
+}
+
+.message-card__preview-retry {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
 }

@@ -26,6 +26,7 @@ import {
 } from '../../../../attachmentPresentation';
 import { MESSAGE_REACTIONS } from '../../messageEvents';
 import { getMessageStatusLabel } from '../../messageStatus';
+import { CHAT_IMAGE_DRAG_TYPE } from '../../../../channelImage';
 import VoicePlayer from '../VoicePlayer/VoicePlayer';
 
 import './MessageCard.css';
@@ -96,16 +97,10 @@ const MessageCard = forwardRef(function MessageCard({
   const [actionsOpen, setActionsOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [attachmentPreview, setAttachmentPreview] = useState(null);
-  const [inlineImageUrl, setInlineImageUrl] = useState('');
-  const [voiceUrl, setVoiceUrl] = useState('');
-  const [videoUrl, setVideoUrl] = useState('');
+  const [inlinePreview, setInlinePreview] = useState(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [imageActionsVisible, setImageActionsVisible] = useState(false);
   const attachmentElementRef = useRef(null);
-  const voiceElementRef = useRef(null);
-  const videoElementRef = useRef(null);
-  const inlineImageUrlRef = useRef('');
-  const voiceUrlRef = useRef('');
-  const videoUrlRef = useRef('');
   const dialogPreviewUrlRef = useRef('');
   const previewAttachmentRef = useRef(onPreviewAttachment);
   const attachmentRef = useRef(attachment);
@@ -154,9 +149,6 @@ const MessageCard = forwardRef(function MessageCard({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      revokeObjectUrl(inlineImageUrlRef);
-      revokeObjectUrl(voiceUrlRef);
-      revokeObjectUrl(videoUrlRef);
       revokeObjectUrl(dialogPreviewUrlRef);
     };
   }, []);
@@ -169,119 +161,66 @@ const MessageCard = forwardRef(function MessageCard({
     attachmentRef.current = attachment;
   }, [attachment]);
 
-  useEffect(() => {
-    if (!isImageAttachment || !attachmentElementRef.current) return undefined;
+  const supportsInlinePreview = isImageAttachment || isVideoAttachment || isVoiceAttachment;
+  const previewKey = `${attachment?.id}:${attachment?.type}:${previewAttempt}`;
+  const currentPreview = inlinePreview?.key === previewKey ? inlinePreview : null;
+  const inlineImageUrl = isImageAttachment ? currentPreview?.url : '';
+  const videoUrl = isVideoAttachment ? currentPreview?.url : '';
+  const voiceUrl = isVoiceAttachment ? currentPreview?.url : '';
 
-    let cancelled = false;
-    const loadInlinePreview = async () => {
-      const currentAttachment = attachmentRef.current;
-      if (!currentAttachment) return;
-
-      const blob = await previewAttachmentRef.current?.(currentAttachment, {
-        notifyOnError: false,
-      });
-      if (!blob || cancelled || !isMountedRef.current) return;
-
-      revokeObjectUrl(inlineImageUrlRef);
-      const objectUrl = URL.createObjectURL(blob);
-      inlineImageUrlRef.current = objectUrl;
-      setInlineImageUrl(objectUrl);
-    };
-
-    const observer = typeof IntersectionObserver === 'function'
-      ? new IntersectionObserver((entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
-        void loadInlinePreview();
-      }, { rootMargin: '160px 0px' })
-      : null;
-
-    if (observer) {
-      observer.observe(attachmentElementRef.current);
-    } else {
-      void loadInlinePreview();
+  const renderPreviewStatus = (loadingLabel) => {
+    if (currentPreview?.failed) {
+      return (
+        <span>
+          Не удалось открыть вложение.{' '}
+          <button type="button" className="message-card__preview-retry"
+            onClick={() => setPreviewAttempt((attempt) => attempt + 1)}>
+            Повторить
+          </button>
+        </span>
+      );
     }
-
-    return () => {
-      cancelled = true;
-      observer?.disconnect();
-      revokeObjectUrl(inlineImageUrlRef);
-    };
-  }, [attachment?.id, attachment?.type, isImageAttachment]);
+    return attachmentProcessing
+      ? <LoaderCircle className="is-spinning" size={18} aria-label={loadingLabel} />
+      : loadingLabel;
+  };
 
   useEffect(() => {
-    if (!isVoiceAttachment || !voiceElementRef.current) return undefined;
-
+    const element = attachmentElementRef.current;
+    if (!supportsInlinePreview || !element) return undefined;
     let cancelled = false;
-    const loadVoice = async () => {
-      const currentAttachment = attachmentRef.current;
-      if (!currentAttachment) return;
+    let url = '';
 
-      const blob = await previewAttachmentRef.current?.(currentAttachment, {
-        notifyOnError: false,
-      });
-      if (!blob || cancelled || !isMountedRef.current) return;
-
-      revokeObjectUrl(voiceUrlRef);
-      const objectUrl = URL.createObjectURL(blob);
-      voiceUrlRef.current = objectUrl;
-      setVoiceUrl(objectUrl);
+    const load = async () => {
+      try {
+        const blob = await previewAttachmentRef.current?.(
+          attachmentRef.current, { notifyOnError: false },
+        );
+        if (cancelled) return;
+        if (!blob) throw new Error('Вложение недоступно');
+        url = URL.createObjectURL(blob);
+        setInlinePreview({ key: previewKey, url });
+      } catch {
+        if (!cancelled) setInlinePreview({ key: previewKey, failed: true });
+      }
     };
 
     const observer = typeof IntersectionObserver === 'function'
       ? new IntersectionObserver((entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
         observer.disconnect();
-        void loadVoice();
+        void load();
       }, { rootMargin: '160px 0px' })
       : null;
-
-    if (observer) observer.observe(voiceElementRef.current);
-    else void loadVoice();
+    if (observer) observer.observe(element);
+    else void load();
 
     return () => {
       cancelled = true;
       observer?.disconnect();
-      revokeObjectUrl(voiceUrlRef);
+      if (url) URL.revokeObjectURL(url);
     };
-  }, [attachment?.id, attachment?.type, isVoiceAttachment]);
-
-  useEffect(() => {
-    if (!isVideoAttachment || !videoElementRef.current) return undefined;
-
-    let cancelled = false;
-    const loadVideo = async () => {
-      const currentAttachment = attachmentRef.current;
-      if (!currentAttachment) return;
-
-      const blob = await previewAttachmentRef.current?.(currentAttachment, {
-        notifyOnError: false,
-      });
-      if (!blob || cancelled || !isMountedRef.current) return;
-
-      revokeObjectUrl(videoUrlRef);
-      const objectUrl = URL.createObjectURL(blob);
-      videoUrlRef.current = objectUrl;
-      setVideoUrl(objectUrl);
-    };
-
-    const observer = typeof IntersectionObserver === 'function'
-      ? new IntersectionObserver((entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
-        void loadVideo();
-      }, { rootMargin: '160px 0px' })
-      : null;
-
-    if (observer) observer.observe(videoElementRef.current);
-    else void loadVideo();
-
-    return () => {
-      cancelled = true;
-      observer?.disconnect();
-      revokeObjectUrl(videoUrlRef);
-    };
-  }, [attachment?.id, attachment?.type, isVideoAttachment]);
+  }, [previewKey, supportsInlinePreview]);
 
   const openAttachmentPreview = async () => {
     if (!isImageAttachment && !isVideoAttachment) return;
@@ -371,11 +310,7 @@ const MessageCard = forwardRef(function MessageCard({
       )}
       {attachment && (
         <div
-          ref={isImageAttachment
-            ? attachmentElementRef
-            : isVideoAttachment
-              ? videoElementRef
-              : null}
+          ref={supportsInlinePreview ? attachmentElementRef : null}
           className={`message-card__attachment ${
             inlineImageUrl ? 'has-image-preview' : ''
           } ${videoUrl ? 'has-video-preview' : ''} ${
@@ -404,15 +339,19 @@ const MessageCard = forwardRef(function MessageCard({
                       }}
                     >
                       <img
+                        draggable
+                        onDragStart={(event) => {
+                          event.dataTransfer.effectAllowed = 'copy';
+                          event.dataTransfer.setData(CHAT_IMAGE_DRAG_TYPE, attachment.id);
+                        }}
                         src={inlineImageUrl}
+                        onError={() => setInlinePreview({ key: previewKey, failed: true })}
                         alt={`Расшифрованное изображение: ${attachment.name}`}
                       />
                     </button>
                   ) : (
                     <div className="message-card__image-loading" aria-live="polite">
-                      {attachmentProcessing
-                        ? <LoaderCircle className="is-spinning" size={20} />
-                        : 'Загружаем защищённое фото…'}
+                      {renderPreviewStatus('Загружаем защищённое фото…')}
                     </div>
                   )}
                   {imageActionsVisible && actionsAvailable && (
@@ -435,7 +374,6 @@ const MessageCard = forwardRef(function MessageCard({
               ) : isVoiceAttachment ? (
                 <div
                   className="message-card__voice"
-                  ref={voiceElementRef}
                   aria-label="Голосовое сообщение"
                 >
                   <div>
@@ -443,9 +381,7 @@ const MessageCard = forwardRef(function MessageCard({
                       <VoicePlayer key={voiceUrl} src={voiceUrl} />
                     ) : (
                       <small>
-                        {attachmentProcessing
-                          ? <LoaderCircle className="is-spinning" size={14} />
-                          : 'Расшифровываем аудио…'}
+                        {renderPreviewStatus('Расшифровываем аудио…')}
                       </small>
                     )}
                   </div>
@@ -459,15 +395,14 @@ const MessageCard = forwardRef(function MessageCard({
                     playsInline
                     preload="metadata"
                     src={videoUrl}
+                    onError={() => setInlinePreview({ key: previewKey, failed: true })}
                     aria-label={`Зашифрованное видео: ${attachment.name}`}
                   >
                     Ваш браузер не поддерживает воспроизведение видео.
                   </video>
                 ) : (
                   <div className="message-card__image-loading" aria-live="polite">
-                    {attachmentProcessing
-                      ? <LoaderCircle className="is-spinning" size={20} />
-                      : 'Расшифровываем защищённое видео…'}
+                    {renderPreviewStatus('Расшифровываем защищённое видео…')}
                   </div>
                 )
               ) : (

@@ -1,9 +1,10 @@
 .call-history-panel {
-  width: min(920px, 100%);
+  width: 100%;
+  container-type: inline-size;
   min-width: 0;
   flex: 1;
   overflow-y: auto;
-  padding: 42px clamp(24px, 6vw, 76px);
+  padding: 42px max(clamp(24px, 5vw, 76px), calc((100% - 1120px) / 2));
 }
 
 .call-history-panel__header > span {
@@ -29,7 +30,6 @@
 
 .call-history-panel__list {
   display: grid;
-  max-width: 790px;
   gap: 8px;
   margin-top: 32px;
 }
@@ -43,7 +43,7 @@
   padding: 13px 14px;
   border: 1px solid rgba(20, 20, 22, 0.08);
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.75);
+  background: color-mix(in srgb, var(--color-surface) 75%, transparent);
   box-shadow: 0 8px 28px rgba(20, 20, 22, 0.025);
 }
 
@@ -163,7 +163,7 @@
   padding: 56px 24px;
   border: 1px dashed var(--color-border-strong);
   border-radius: 19px;
-  background: rgba(255, 255, 255, 0.42);
+  background: color-mix(in srgb, var(--color-surface) 42%, transparent);
   color: var(--color-text-muted);
   text-align: center;
 }
@@ -190,7 +190,16 @@
   .call-history-panel {
     padding: 28px 20px;
   }
+}
 
+@container (min-width: 900px) {
+  .call-history-panel__list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@container (width < 620px) or (width >= 900px) {
   .call-history-panel__row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 12px;

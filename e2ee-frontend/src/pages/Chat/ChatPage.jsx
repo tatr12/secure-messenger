@@ -1,6 +1,7 @@
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Eye,
   LogOut,
   MonitorSmartphone,
@@ -11,6 +12,8 @@ import AccountCenter from '../../features/account/components/AccountCenter/Accou
 import ChatList from '../../features/chat/components/ChatList/ChatList';
 import Conversation from '../../features/chat/components/Conversation/Conversation';
 import Sidebar from '../../features/chat/components/Sidebar/Sidebar';
+import MediaGallery from '../../features/chat/components/MediaGallery/MediaGallery';
+import { getConversationMessages } from '../../features/chat/conversationMessages';
 import ContactsPanel from '../../features/contacts/components/ContactsPanel/ContactsPanel';
 import AudioCallDialog from '../../features/calls/components/AudioCallDialog/AudioCallDialog';
 import CallHistoryPanel from '../../features/calls/components/CallHistoryPanel/CallHistoryPanel';
@@ -19,12 +22,62 @@ import PartnerProfileDialog from '../../features/profile/components/PartnerProfi
 import UserAvatar from '../../ui/UserAvatar/UserAvatar';
 
 import './ChatPage.css';
+import './WorkspaceDesign.css';
+
+const WIDTHS_KEY = 'voiden.sectionWidths';
+const MIN_PANEL_WIDTH = 300;
+const MIN_CHAT_WIDTH = 340;
+const DIVIDER_WIDTH = 8;
+
+function readSectionWidths() {
+  try {
+    return JSON.parse(localStorage.getItem(WIDTHS_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
 
 export default function ChatPage({ messenger }) {
   const [logoutConfirm, setLogoutConfirm] = useState(false);
   const [accountMenu, setAccountMenu] = useState(false);
   const [accountView, setAccountView] = useState(null);
   const [activeSection, setActiveSection] = useState('chats');
+  const [showChatList, setShowChatList] = useState(false);
+  const [expandedSection, setExpandedSection] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const hasChat = Boolean(messenger.activeChatUser);
+  const browsing = activeSection !== 'chats' || showChatList;
+
+  const [widths, setWidths] = useState(readSectionWidths);
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  const drag = useRef(null);
+  const hideConversation = expandedSection && activeSection !== 'chats';
+  const isSplit = hasChat && activeSection !== 'chats' && !hideConversation;
+  const canResize = isSplit || activeSection === 'chats';
+  const railWidth = viewportWidth >= 1100 ? 176 : 62;
+  const maxWidth = Math.max(MIN_PANEL_WIDTH, viewportWidth - railWidth - DIVIDER_WIDTH - MIN_CHAT_WIDTH);
+  const savedWidth = widths[activeSection];
+  const defaultWidth = activeSection === 'chats' ? 328 : 410;
+  const clampWidth = (width) => Math.round(Math.max(MIN_PANEL_WIDTH, Math.min(width, maxWidth)));
+  const panelWidth = clampWidth(Number.isFinite(savedWidth) ? savedWidth : defaultWidth);
+
+  useEffect(() => {
+    const updateViewport = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', updateViewport);
+    return () => window.removeEventListener('resize', updateViewport);
+  }, []);
+
+  const setPanelWidth = (width, persist = false) => {
+    const next = { ...widths, [activeSection]: clampWidth(width) };
+    setWidths(next);
+    if (persist) {
+      try {
+        localStorage.setItem(WIDTHS_KEY, JSON.stringify(next));
+      } catch {
+        // The current width still applies if storage is unavailable.
+      }
+    }
+  };
 
   const openAccountCenter = (view) => {
     setAccountMenu(false);
@@ -37,6 +90,7 @@ export default function ChatPage({ messenger }) {
     if (started) {
       messenger.setSearchQuery('');
       setActiveSection('chats');
+      setShowChatList(false);
     }
     return started;
   };
@@ -55,9 +109,15 @@ export default function ChatPage({ messenger }) {
     <main className="chat-page">
       <Sidebar
         activeSection={activeSection}
+        unreadCount={Object.values(messenger.unreadCounts || {}).reduce((total, count) => total + count, 0)}
+        sectionExpanded={hideConversation}
+        onToggleSectionSize={hasChat && activeSection !== 'chats'
+          ? () => setExpandedSection(!hideConversation)
+          : undefined}
         onSectionChange={(section) => {
           if (section === 'chats') {
             setActiveSection('chats');
+            setShowChatList(false);
             return;
           }
           if (section === 'contacts') {
@@ -76,13 +136,10 @@ export default function ChatPage({ messenger }) {
             void messenger.loadMyChannels();
             return;
           }
-          const sectionNames = {
-            files: 'Файлы',
-          };
-          messenger.showNotification(
-            `${sectionNames[section]} будут реализованы отдельным этапом.`,
-            'info',
-          );
+          if (section === 'files') {
+            if (hasChat) setFilesOpen(true);
+            else messenger.showNotification('Выберите чат, чтобы открыть его файлы.', 'info');
+          }
         }}
         onOpenSettings={() => openAccountCenter('settings')}
         onOpenAccount={() => setAccountMenu((current) => !current)}
@@ -266,67 +323,133 @@ export default function ChatPage({ messenger }) {
         </div>
       )}
 
-      {activeSection === 'contacts' ? (
-        <ContactsPanel
-          contacts={messenger.contacts}
-          contactsLoading={messenger.contactsLoading}
-          contactActions={messenger.contactActions}
-          searchQuery={messenger.searchQuery}
-          searchResults={messenger.searchResults}
-          setSearchQuery={messenger.setSearchQuery}
-          onAddContact={messenger.addContact}
-          onRemoveContact={messenger.removeContact}
-          onStartChat={openChatFromContacts}
-          onOpenProfile={messenger.inspectPartnerProfile}
-        />
-      ) : activeSection === 'channels' ? (
-        <ChannelsPanel
-          publicChannels={messenger.publicChannels}
-          myChannels={messenger.myChannels}
-          loading={messenger.channelsLoading}
-          actions={messenger.channelActions}
-          onLoadPublicChannels={messenger.loadPublicChannels}
-          onLoadMyChannels={messenger.loadMyChannels}
-          onCreateChannel={messenger.createChannel}
-          onSubscribe={messenger.subscribeToChannel}
-          onUnsubscribe={messenger.unsubscribeFromChannel}
-          onLoadPosts={messenger.loadChannelPosts}
-          onPublishPost={messenger.publishChannelPost}
-          onTogglePostReaction={messenger.toggleChannelPostReaction}
-        />
-      ) : activeSection === 'calls' ? (
-        <CallHistoryPanel
-          messages={messenger.allMessages}
-          username={messenger.username}
-          contacts={messenger.contacts}
-          userProfiles={messenger.userProfiles}
-          callInProgress={messenger.audioCall.status !== 'idle'}
-          onOpenProfile={messenger.inspectPartnerProfile}
-          onStartChat={openChatFromContacts}
-          onStartAudioCall={messenger.startAudioCall}
-          onStartVideoCall={messenger.startVideoCall}
-        />
-      ) : (
-        <>
-          <ChatList
-            chatPartners={messenger.chatPartners}
-            userCache={messenger.userCache}
-            activeChatUser={messenger.activeChatUser}
-            setActiveChatUser={messenger.setActiveChatUser}
-            messages={messenger.allMessages}
-            username={messenger.username}
-            unreadCounts={messenger.unreadCounts}
-            historyPartners={messenger.historyPartners}
-            chatPreferences={messenger.chatPreferences}
+      <div
+        className={`chat-page__navigation ${activeSection === 'chats' && hasChat && !showChatList ? 'is-conversation-open' : ''} ${isSplit ? 'is-split' : ''} ${canResize ? 'is-resizable' : ''}`}
+        style={canResize ? { '--section-width': `${panelWidth}px` } : undefined}
+      >
+        {activeSection === 'contacts' ? (
+          <ContactsPanel
             contacts={messenger.contacts}
-            userProfiles={messenger.userProfiles}
-            onOpenContacts={() => {
-              messenger.setSearchQuery('');
-              messenger.loadContacts();
-              setActiveSection('contacts');
-            }}
+            contactsLoading={messenger.contactsLoading}
+            contactActions={messenger.contactActions}
+            searchQuery={messenger.searchQuery}
+            searchResults={messenger.searchResults}
+            setSearchQuery={messenger.setSearchQuery}
+            onAddContact={messenger.addContact}
+            onRemoveContact={messenger.removeContact}
+            onStartChat={openChatFromContacts}
             onOpenProfile={messenger.inspectPartnerProfile}
           />
+        ) : activeSection === 'channels' ? (
+          <ChannelsPanel
+            publicChannels={messenger.publicChannels}
+            myChannels={messenger.myChannels}
+            loading={messenger.channelsLoading}
+            actions={messenger.channelActions}
+            onLoadPublicChannels={messenger.loadPublicChannels}
+            onLoadMyChannels={messenger.loadMyChannels}
+            onCreateChannel={messenger.createChannel}
+            onSubscribe={messenger.subscribeToChannel}
+            onUnsubscribe={messenger.unsubscribeFromChannel}
+            onLoadPosts={messenger.loadChannelPosts}
+            onLoadPostImage={messenger.loadChannelPostImage}
+            onReadChatImage={(id) => {
+              const attachment = messenger.allMessages.find((message) => message.attachment?.id === id)?.attachment;
+              return attachment ? messenger.previewAttachment(attachment) : null;
+            }}
+            onPublishPost={messenger.publishChannelPost}
+            onTogglePostReaction={messenger.toggleChannelPostReaction}
+          />
+        ) : activeSection === 'calls' ? (
+          <CallHistoryPanel
+            messages={messenger.allMessages}
+            username={messenger.username}
+            contacts={messenger.contacts}
+            userProfiles={messenger.userProfiles}
+            callInProgress={messenger.audioCall.status !== 'idle'}
+            onOpenProfile={messenger.inspectPartnerProfile}
+            onStartChat={openChatFromContacts}
+            onStartAudioCall={messenger.startAudioCall}
+            onStartVideoCall={messenger.startVideoCall}
+          />
+        ) : (
+            <ChatList
+              chatPartners={messenger.chatPartners}
+              userCache={messenger.userCache}
+              activeChatUser={messenger.activeChatUser}
+              setActiveChatUser={(partner) => {
+                messenger.setActiveChatUser(partner);
+                setShowChatList(false);
+              }}
+              messages={messenger.allMessages}
+              username={messenger.username}
+              unreadCounts={messenger.unreadCounts}
+              historyPartners={messenger.historyPartners}
+              chatPreferences={messenger.chatPreferences}
+              contacts={messenger.contacts}
+              userProfiles={messenger.userProfiles}
+              onOpenContacts={() => {
+                messenger.setSearchQuery('');
+                messenger.loadContacts();
+                setActiveSection('contacts');
+              }}
+              onOpenProfile={messenger.inspectPartnerProfile}
+            />
+        )}
+      </div>
+
+      {canResize && (
+        <div
+          className="chat-page__divider"
+          role="separator"
+          aria-label="Ширина левой панели"
+          aria-orientation="vertical"
+          aria-valuemin={MIN_PANEL_WIDTH}
+          aria-valuemax={maxWidth}
+          aria-valuenow={panelWidth}
+          tabIndex={0}
+          onPointerDown={(event) => {
+            if (!event.isPrimary || event.button !== 0) return;
+            event.currentTarget.focus();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            drag.current = { pointerId: event.pointerId, x: event.clientX, width: panelWidth, last: panelWidth };
+          }}
+          onPointerMove={(event) => {
+            const start = drag.current;
+            if (start?.pointerId !== event.pointerId) return;
+            start.last = clampWidth(start.width + event.clientX - start.x);
+            setPanelWidth(start.last);
+          }}
+          onLostPointerCapture={(event) => {
+            if (drag.current?.pointerId !== event.pointerId) return;
+            setPanelWidth(drag.current.last, true);
+            drag.current = null;
+          }}
+          onKeyDown={(event) => {
+            const targets = {
+              ArrowLeft: panelWidth - 16,
+              ArrowRight: panelWidth + 16,
+              Home: MIN_PANEL_WIDTH,
+              End: maxWidth,
+            };
+            if (!Object.hasOwn(targets, event.key)) return;
+            event.preventDefault();
+            setPanelWidth(targets[event.key], true);
+          }}
+        />
+      )}
+
+      {(hasChat || activeSection === 'chats') && (
+        <div className={`chat-page__conversation ${browsing || !hasChat ? 'is-browsing' : ''} ${hideConversation ? 'is-hidden-by-section' : ''}`}>
+          {hasChat && (
+            <button type="button" className="chat-page__back-to-list" onClick={() => {
+              setActiveSection('chats');
+              setShowChatList(true);
+            }}>
+              <ArrowLeft size={18} />
+              К списку чатов
+            </button>
+          )}
 
           {messenger.activeChatUser ? (
             <Conversation
@@ -452,7 +575,17 @@ export default function ChatPage({ messenger }) {
               <p>Выберите собеседника слева, чтобы начать переписку</p>
             </div>
           )}
-        </>
+        </div>
+      )}
+
+      {filesOpen && hasChat && (
+        <MediaGallery
+          initialCategory="files"
+          messages={getConversationMessages(messenger.allMessages, messenger.username, messenger.activeChatUser)}
+          onPreviewAttachment={messenger.previewAttachment}
+          onDownloadAttachment={messenger.downloadAttachment}
+          onClose={() => setFilesOpen(false)}
+        />
       )}
 
       <AudioCallDialog

@@ -10,6 +10,8 @@ import MediaGallery from '../MediaGallery/MediaGallery';
 import MessageList from '../MessageList/MessageList';
 import TopBar from '../TopBar/TopBar';
 
+import ConversationDetails from './ConversationDetails';
+
 import './Conversation.css';
 
 export default function Conversation({
@@ -56,7 +58,8 @@ export default function Conversation({
   const [messageSearch, setMessageSearch] = useState('');
   const [composerContext, setComposerContext] = useState(null);
   const [forwardCandidate, setForwardCandidate] = useState(null);
-  const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
+  const [galleryCategory, setGalleryCategory] = useState(null);
+  const [detailsOpen, setDetailsOpen] = useState(true);
   const [replyFocusId, setReplyFocusId] = useState(null);
   const conversationMessages = useMemo(
     () => getConversationMessages(messages, username, activeChatUser),
@@ -100,14 +103,16 @@ export default function Conversation({
           displayName={activeChatDisplayName}
           username={activeChatUser}
           avatarUrl={activeChatProfile?.avatar_url}
-          status={activeChatProfile?.is_online === false ? 'Не в сети' : 'В сети'}
-          online={activeChatProfile?.is_online ?? true}
+          status={activeChatProfile?.is_online ? 'В сети' : 'Не в сети'}
+          online={activeChatProfile?.is_online === true}
           searchOpen={searchOpen}
           onToggleSearch={toggleSearch}
           onAudioCall={onStartAudioCall}
           onVideoCall={onStartVideoCall}
           onOpenProfile={onOpenProfile}
-          onOpenMedia={() => setMediaGalleryOpen(true)}
+          onOpenMedia={() => setGalleryCategory('all')}
+          detailsOpen={detailsOpen}
+          onToggleDetails={() => setDetailsOpen(!detailsOpen)}
           chatPreference={chatPreference}
           preferenceSaving={preferenceSaving}
           onTogglePin={onTogglePin}
@@ -164,6 +169,8 @@ export default function Conversation({
       <MessageList
         messages={visibleMessages}
         username={username}
+        partnerProfile={activeChatProfile}
+        partnerName={activeChatDisplayName}
         highlightQuery={messageSearch}
         emptyMessage={
           messageSearch.trim() ? 'Совпадений не найдено' : 'Нет сообщений'
@@ -232,12 +239,28 @@ export default function Conversation({
         />
       )}
 
-      {mediaGalleryOpen && (
+      {galleryCategory && (
         <MediaGallery
           messages={conversationMessages}
           onPreviewAttachment={onPreviewAttachment}
           onDownloadAttachment={onDownloadAttachment}
-          onClose={() => setMediaGalleryOpen(false)}
+          initialCategory={galleryCategory}
+          onClose={() => setGalleryCategory(null)}
+        />
+      )}
+      {detailsOpen && (
+        <ConversationDetails
+          profile={activeChatProfile}
+          username={activeChatUser}
+          displayName={activeChatDisplayName}
+          messages={conversationMessages}
+          keyChanged={keyVerificationRequired}
+          onClose={() => setDetailsOpen(false)}
+          onProfile={onOpenProfile}
+          onAudioCall={onStartAudioCall}
+          onVideoCall={onStartVideoCall}
+          onGallery={setGalleryCategory}
+          onPreview={onPreviewAttachment}
         />
       )}
     </section>
